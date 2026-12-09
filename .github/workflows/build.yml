@@ -13,11 +13,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Theos & SDK
+      - name: Install Dependencies, Theos & SDK
         run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-          curl -L https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz
-          mv sdks-master/*.sdk "$HOME/theos/sdks/"
+          brew install ldid dpkg
+          git clone --recursive https://github.com $HOME/theos
+          curl -L https://github.com | tar -xz
+          mv sdks-master/*.sdk $HOME/theos/sdks/
           rm -rf sdks-master
 
       - name: Build Tweak (.deb & .dylib)
