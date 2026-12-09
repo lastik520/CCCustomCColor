@@ -3,11 +3,7 @@
 #import <objc/runtime.h>
 
 static NSString *const kAccentColorHexKey = @"CustomTikTokAccentHex";
-static NSString *const kRGBModeKey = @"CustomTikTokRGBMode";
 static UIColor *cachedAccentColor = nil;
-static BOOL isRGBModeEnabled = NO;
-static CGFloat rgbHue = 0.0;
-static NSTimer *rgbTimer = nil;
 
 static UIColor *ColorFromHex(NSString *hexString) {
     if (!hexString || hexString.length == 0) return nil;
@@ -25,19 +21,16 @@ static UIColor *ColorFromHex(NSString *hexString) {
 
 static NSString *HexFromColor(UIColor *color) {
     CGFloat r = 0, g = 0, b = 0, a = 0;
-    if (![color getRed:&r green:&g blue:&b alpha:&a]) return @"#8A2BE2";
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) return @"#866BF2";
     return [NSString stringWithFormat:@"#%02lX%02lX%02lX",
             lroundf(r * 255), lroundf(g * 255), lroundf(b * 255)];
 }
 
 static UIColor *GetCustomAccentColor(void) {
-    if (isRGBModeEnabled) {
-        return [UIColor colorWithHue:rgbHue saturation:0.88 brightness:1.0 alpha:1.0];
-    }
     if (!cachedAccentColor) {
         NSString *savedHex = [[NSUserDefaults standardUserDefaults] stringForKey:kAccentColorHexKey];
         if (!savedHex) {
-            savedHex = @"#8A2BE2";
+            savedHex = @"#866BF2";
             [[NSUserDefaults standardUserDefaults] setObject:savedHex forKey:kAccentColorHexKey];
         }
         cachedAccentColor = ColorFromHex(savedHex);
@@ -46,11 +39,11 @@ static UIColor *GetCustomAccentColor(void) {
 }
 
 static BOOL IsTikTokBrandPinkRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
-    if (a < 0.30) return NO;
-    BOOL isRedDominant = (r >= 0.72 && r <= 1.0);
-    BOOL isGreenLow = (g >= 0.0 && g <= 0.42);
-    BOOL isBluePinkish = (b >= 0.08 && b <= 0.56);
-    BOOL isPinkRatio = (r - g >= 0.42);
+    if (a < 0.35) return NO;
+    BOOL isRedDominant = (r >= 0.78 && r <= 1.0);
+    BOOL isGreenLow = (g >= 0.02 && g <= 0.38);
+    BOOL isBluePinkish = (b >= 0.16 && b <= 0.52);
+    BOOL isPinkRatio = (r - g >= 0.50) && (b >= g * 0.85);
     return isRedDominant && isGreenLow && isBluePinkish && isPinkRatio;
 }
 
@@ -75,18 +68,31 @@ static BOOL IsTikTokBrandPink(UIColor *color) {
     return IsTikTokBrandCGColor(color.CGColor);
 }
 
-// Перекрашивание растрового UIImage (иконки лайка сбоку), если в нём преобладает фирменный красный TikTok
-static UIImage *RecolorHeartImageIfNeeded(UIImage *image) {
-    if (!image || image.size.width <= 0 || image.size.height <= 0) return image;
-    // Обрабатываем только небольшие UI-иконки (лайки, значки), не трогая видео/аватарки
-    if (image.size.width > 90 || image.size.height > 90) return image;
+// Точечная перекраска ТОЛЬКО иконки лайка (не трогает цветные значки, стикеры и аватарки)
+static BOOL IsLikelyLikeHeartView(UIView *view) {
+    UIView *curr = view;
+    for (int depth = 0; depth < 6 && curr != nil; depth++) {
+        NSString *clsName = NSStringFromClass([curr class]);
+        if ([clsName containsString:@"Digg"] ||
+            [clsName containsString:@"Like"] ||
+            [clsName containsString:@"Heart"]) {
+            return YES;
+        }
+        curr = curr.superview;
+    }
+    return NO;
+}
 
+static UIImage *RecolorLikeHeartOnly(UIImage *image) {
+    if (!image || image.size.width < 16 || image.size.height < 16 || image.size.width > 64 || image.size.height > 64) {
+        return image;
+    }
     CGImageRef cgImg = image.CGImage;
     if (!cgImg) return image;
 
     size_t width = CGImageGetWidth(cgImg);
     size_t height = CGImageGetHeight(cgImg);
-    if (width == 0 || height == 0 || width > 280 || height > 280) return image;
+    if (width == 0 || height == 0 || width > 220 || height > 220) return image;
 
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     unsigned char *rawData = (unsigned char *)calloc(height * width * 4, sizeof(unsigned char));
@@ -106,27 +112,36 @@ static UIImage *RecolorHeartImageIfNeeded(UIImage *image) {
     CGContextDrawImage(context, CGRectMake(0, 0, width, height), cgImg);
     CGContextRelease(context);
 
-    NSUInteger brandPixels = 0;
+    NSUInteger brandPinkPixels = 0;
+    NSUInteger otherColoredPixels = 0;
     NSUInteger visiblePixels = 0;
     size_t totalPixels = width * height;
 
     for (size_t i = 0; i < totalPixels; i++) {
         size_t idx = i * 4;
         CGFloat a = rawData[idx + 3] / 255.0;
-        if (a > 0.25) {
+        if (a > 0.30) {
             visiblePixels++;
             CGFloat r = (rawData[idx] / 255.0) / a;
             CGFloat g = (rawData[idx + 1] / 255.0) / a;
             CGFloat b = (rawData[idx + 2] / 255.0) / a;
+
             if (IsTikTokBrandPinkRGBA(r, g, b, a)) {
-                brandPixels++;
+                brandPinkPixels++;
+            } else {
+                CGFloat maxC = MAX(r, MAX(g, b));
+                CGFloat minC = MIN(r, MIN(g, b));
+                if ((maxC - minC) > 0.22) {
+                    otherColoredPixels++;
+                }
             }
         }
     }
     free(rawData);
 
-    // Если минимум 20% видимых пикселей иконки — фирменный красный лайк TikTok, перекрашиваем через шаблон
-    if (visiblePixels > 0 && ((double)brandPixels / (double)visiblePixels) >= 0.20) {
+    if (visiblePixels > 0 &&
+        ((double)brandPinkPixels / (double)visiblePixels) >= 0.45 &&
+        otherColoredPixels <= (visiblePixels * 0.03)) {
         UIColor *targetColor = GetCustomAccentColor();
         UIGraphicsBeginImageContextWithOptions(image.size, NO, image.scale);
         CGRect rect = CGRectMake(0, 0, image.size.width, image.size.height);
@@ -169,7 +184,7 @@ static void RefreshLayerHierarchy(CALayer *layer) {
 }
 
 static void RefreshViewHierarchy(UIView *view) {
-    if (!view) return;
+    if (!view || view.tag == 778899) return;
     if (IsTikTokBrandPink(view.backgroundColor)) {
         CGFloat a = CGColorGetAlpha(view.backgroundColor.CGColor);
         view.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:a];
@@ -178,10 +193,10 @@ static void RefreshViewHierarchy(UIView *view) {
         CGFloat a = CGColorGetAlpha(view.tintColor.CGColor);
         view.tintColor = [GetCustomAccentColor() colorWithAlphaComponent:a];
     }
-    if ([view isKindOfClass:[UIImageView class]]) {
+    if ([view isKindOfClass:[UIImageView class]] && IsLikelyLikeHeartView(view)) {
         UIImageView *iv = (UIImageView *)view;
         if (iv.image) {
-            UIImage *recolored = RecolorHeartImageIfNeeded(iv.image);
+            UIImage *recolored = RecolorLikeHeartOnly(iv.image);
             if (recolored != iv.image) {
                 iv.image = recolored;
             }
@@ -201,11 +216,13 @@ static void RefreshViewHierarchy(UIView *view) {
             if (IsTikTokBrandPink(titleColor)) {
                 [btn setTitleColor:GetCustomAccentColor() forState:states[i]];
             }
-            UIImage *btnImg = [btn imageForState:states[i]];
-            if (btnImg) {
-                UIImage *recoloredBtnImg = RecolorHeartImageIfNeeded(btnImg);
-                if (recoloredBtnImg != btnImg) {
-                    [btn setImage:recoloredBtnImg forState:states[i]];
+            if (IsLikelyLikeHeartView(btn)) {
+                UIImage *btnImg = [btn imageForState:states[i]];
+                if (btnImg) {
+                    UIImage *recoloredBtnImg = RecolorLikeHeartOnly(btnImg);
+                    if (recoloredBtnImg != btnImg) {
+                        [btn setImage:recoloredBtnImg forState:states[i]];
+                    }
                 }
             }
         }
@@ -229,13 +246,206 @@ static void RefreshViewHierarchy(UIView *view) {
     }
 }
 
-@interface AccentColorController : NSObject <UIColorPickerViewControllerDelegate, UIGestureRecognizerDelegate>
+// Кастомное красивое меню на русском языке с предпросмотром и 10 пресетами
+@interface AccentColorSheetViewController : UIViewController <UIColorPickerViewControllerDelegate>
+@property (nonatomic, strong) UILabel *hexLabel;
+@property (nonatomic, strong) UIButton *customPaletteBtn;
+@property (nonatomic, strong) UIView *previewSubscribeBtn;
+@property (nonatomic, strong) UIImageView *previewHeartView;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *presetButtons;
+@property (nonatomic, strong) NSArray<NSString *> *presetHexes;
+@property (nonatomic, copy) void (^onColorChanged)(void);
+@end
+
+@implementation AccentColorSheetViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.tag = 778899;
+    self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.10 alpha:1.0];
+
+    // 10 пресетов: без оранжевого и жёлтого, с твоими #866BF2 и #E98BFF, +3 новых оттенка, а стоковый красный в самом конце
+    self.presetHexes = @[
+        @"#866BF2", // Твой мягкий фиолетовый
+        @"#E98BFF", // Твой нежно-сиреневый / розовый
+        @"#8A2BE2", // Насыщенный фиолетовый
+        @"#FF2E93", // Яркая маджента
+        @"#00B0FF", // Небесно-голубой
+        @"#00F2EA", // Фирменный циан TikTok
+        @"#2979FF", // Электрик синий
+        @"#00E676", // Неоново-изумрудный
+        @"#1DE9B6", // Бирюзово-мятный
+        @"#FE2C55"  // Обычный красный (сток в самом конце)
+    ];
+    self.presetButtons = [NSMutableArray array];
+
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+    scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:scroll];
+
+    CGFloat pad = 20.0;
+    CGFloat width = self.view.bounds.size.width;
+    if (width <= 0) width = [UIScreen mainScreen].bounds.size.width;
+
+    UIView *grabber = [[UIView alloc] initWithFrame:CGRectMake((width - 40) / 2.0, 10, 40, 5)];
+    grabber.backgroundColor = [UIColor colorWithWhite:0.35 alpha:1.0];
+    grabber.layer.cornerRadius = 2.5;
+    [scroll addSubview:grabber];
+
+    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(pad, 30, width - pad * 2 - 100, 26)];
+    titleLabel.text = @"Акцентный цвет";
+    titleLabel.textColor = [UIColor whiteColor];
+    titleLabel.font = [UIFont boldSystemFontOfSize:20];
+    [scroll addSubview:titleLabel];
+
+    self.hexLabel = [[UILabel alloc] initWithFrame:CGRectMake(width - pad - 100, 30, 100, 26)];
+    self.hexLabel.text = HexFromColor(GetCustomAccentColor());
+    self.hexLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+    self.hexLabel.font = [UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
+    self.hexLabel.textAlignment = NSTextAlignmentRight;
+    [scroll addSubview:self.hexLabel];
+
+    UIScrollView *swatchesScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 72, width, 64)];
+    swatchesScroll.showsHorizontalScrollIndicator = NO;
+    swatchesScroll.contentInset = UIEdgeInsetsMake(0, pad, 0, pad);
+    [scroll addSubview:swatchesScroll];
+
+    CGFloat itemSize = 52.0;
+    CGFloat spacing = 14.0;
+    CGFloat curX = 0;
+
+    self.customPaletteBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.customPaletteBtn.frame = CGRectMake(curX, 6, itemSize, itemSize);
+    self.customPaletteBtn.backgroundColor = GetCustomAccentColor();
+    self.customPaletteBtn.layer.cornerRadius = 15.0;
+    self.customPaletteBtn.tintColor = [UIColor whiteColor];
+    if (@available(iOS 13.0, *)) {
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
+        UIImage *paletteIcon = [UIImage systemImageNamed:@"paintpalette" withConfiguration:cfg];
+        [self.customPaletteBtn setImage:paletteIcon forState:UIControlStateNormal];
+    } else {
+        [self.customPaletteBtn setTitle:@"🎨" forState:UIControlStateNormal];
+    }
+    [self.customPaletteBtn addTarget:self action:@selector(openSystemPicker) forControlEvents:UIControlEventTouchUpInside];
+    [swatchesScroll addSubview:self.customPaletteBtn];
+
+    curX += itemSize + spacing;
+
+    for (NSInteger i = 0; i < self.presetHexes.count; i++) {
+        NSString *hex = self.presetHexes[i];
+        UIButton *circle = [UIButton buttonWithType:UIButtonTypeCustom];
+        circle.frame = CGRectMake(curX, 6, itemSize, itemSize);
+        circle.backgroundColor = ColorFromHex(hex);
+        circle.layer.cornerRadius = itemSize / 2.0;
+        circle.tag = i;
+        [circle addTarget:self action:@selector(selectPresetColor:) forControlEvents:UIControlEventTouchUpInside];
+        [swatchesScroll addSubview:circle];
+        [self.presetButtons addObject:circle];
+        curX += itemSize + spacing;
+    }
+    swatchesScroll.contentSize = CGSizeMake(curX - spacing, 64);
+
+    UILabel *descLabel = [[UILabel alloc] initWithFrame:CGRectMake(pad, 146, width - pad * 2, 42)];
+    descLabel.text = @"Заменяет розовый акцент TikTok в лайках, кнопках и вкладках. Обычные иконки интерфейса остаются без изменений.";
+    descLabel.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    descLabel.font = [UIFont systemFontOfSize:13.5];
+    descLabel.numberOfLines = 0;
+    [scroll addSubview:descLabel];
+
+    UIView *previewCard = [[UIView alloc] initWithFrame:CGRectMake(pad, 202, width - pad * 2, 86)];
+    previewCard.backgroundColor = [UIColor colorWithRed:0.14 green:0.14 blue:0.16 alpha:1.0];
+    previewCard.layer.cornerRadius = 16.0;
+    [scroll addSubview:previewCard];
+
+    UILabel *previewHint = [[UILabel alloc] initWithFrame:CGRectMake(16, 10, 180, 18)];
+    previewHint.text = @"Предпросмотр в интерфейсе";
+    previewHint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    previewHint.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    [previewCard addSubview:previewHint];
+
+    self.previewSubscribeBtn = [[UIView alloc] initWithFrame:CGRectMake(16, 36, 134, 36)];
+    self.previewSubscribeBtn.backgroundColor = GetCustomAccentColor();
+    self.previewSubscribeBtn.layer.cornerRadius = 8.0;
+    [previewCard addSubview:self.previewSubscribeBtn];
+
+    UILabel *subText = [[UILabel alloc] initWithFrame:self.previewSubscribeBtn.bounds];
+    subText.text = @"Подписаться";
+    subText.textColor = [UIColor whiteColor];
+    subText.font = [UIFont boldSystemFontOfSize:14];
+    subText.textAlignment = NSTextAlignmentCenter;
+    [self.previewSubscribeBtn addSubview:subText];
+
+    self.previewHeartView = [[UIImageView alloc] initWithFrame:CGRectMake(previewCard.bounds.size.width - 54, 34, 38, 38)];
+    self.previewHeartView.contentMode = UIViewContentModeScaleAspectFit;
+    self.previewHeartView.tintColor = GetCustomAccentColor();
+    if (@available(iOS 13.0, *)) {
+        UIImageSymbolConfiguration *heartCfg = [UIImageSymbolConfiguration configurationWithPointSize:28 weight:UIImageSymbolWeightBold];
+        self.previewHeartView.image = [UIImage systemImageNamed:@"heart.fill" withConfiguration:heartCfg];
+    }
+    [previewCard addSubview:self.previewHeartView];
+
+    scroll.contentSize = CGSizeMake(width, 310);
+    [self updateSelectionIndicators];
+}
+
+- (void)updateSelectionIndicators {
+    UIColor *current = GetCustomAccentColor();
+    NSString *currentHex = HexFromColor(current);
+    self.hexLabel.text = currentHex;
+    self.customPaletteBtn.backgroundColor = current;
+    self.previewSubscribeBtn.backgroundColor = current;
+    self.previewHeartView.tintColor = current;
+
+    for (NSInteger i = 0; i < self.presetButtons.count; i++) {
+        UIButton *btn = self.presetButtons[i];
+        NSString *hex = self.presetHexes[i];
+        if ([hex caseInsensitiveCompare:currentHex] == NSOrderedSame) {
+            btn.layer.borderWidth = 3.0;
+            btn.layer.borderColor = [UIColor whiteColor].CGColor;
+        } else {
+            btn.layer.borderWidth = 0.0;
+        }
+    }
+}
+
+- (void)applyNewColor:(UIColor *)color {
+    cachedAccentColor = color;
+    NSString *hex = HexFromColor(color);
+    [[NSUserDefaults standardUserDefaults] setObject:hex forKey:kAccentColorHexKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+
+    [self updateSelectionIndicators];
+    if (self.onColorChanged) {
+        self.onColorChanged();
+    }
+}
+
+- (void)selectPresetColor:(UIButton *)sender {
+    NSString *hex = self.presetHexes[sender.tag];
+    [self applyNewColor:ColorFromHex(hex)];
+}
+
+- (void)openSystemPicker {
+    if (@available(iOS 14.0, *)) {
+        UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
+        picker.selectedColor = GetCustomAccentColor();
+        picker.supportsAlpha = NO;
+        picker.delegate = self;
+        [self presentViewController:picker animated:YES completion:nil];
+    }
+}
+
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
+    [self applyNewColor:viewController.selectedColor];
+}
+
+@end
+
+@interface AccentColorController : NSObject <UIGestureRecognizerDelegate>
 + (instancetype)sharedInstance;
 - (UIWindow *)getActiveWindow;
 - (void)attachGestureToWindow:(UIWindow *)window;
-- (void)showActionMenu;
-- (void)presentColorPicker;
-- (void)toggleRGBMode;
+- (void)presentCustomSheet;
 - (void)refreshAllWindows;
 @end
 
@@ -246,10 +456,6 @@ static void RefreshViewHierarchy(UIView *view) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         instance = [[AccentColorController alloc] init];
-        isRGBModeEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:kRGBModeKey];
-        if (isRGBModeEnabled) {
-            [instance startRGBTimer];
-        }
     });
     return instance;
 }
@@ -276,33 +482,6 @@ static void RefreshViewHierarchy(UIView *view) {
                 RefreshViewHierarchy(w);
             }
         }
-    }
-}
-
-- (void)startRGBTimer {
-    [rgbTimer invalidate];
-    rgbTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer * _Nonnull timer) {
-        if (!isRGBModeEnabled) {
-            [timer invalidate];
-            return;
-        }
-        rgbHue += 0.015;
-        if (rgbHue > 1.0) rgbHue -= 1.0;
-        [self refreshAllWindows];
-    }];
-}
-
-- (void)toggleRGBMode {
-    isRGBModeEnabled = !isRGBModeEnabled;
-    [[NSUserDefaults standardUserDefaults] setBool:isRGBModeEnabled forKey:kRGBModeKey];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-
-    if (isRGBModeEnabled) {
-        [self startRGBTimer];
-    } else {
-        [rgbTimer invalidate];
-        rgbTimer = nil;
-        [self refreshAllWindows];
     }
 }
 
@@ -335,89 +514,39 @@ static void RefreshViewHierarchy(UIView *view) {
 
 - (void)handleTwoFingerFiveTaps:(UITapGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateRecognized) {
-        [self showActionMenu];
+        [self presentCustomSheet];
     }
 }
 
-- (UIViewController *)topMostController {
+- (void)presentCustomSheet {
     UIWindow *keyWindow = [self getActiveWindow];
     UIViewController *rootVC = keyWindow.rootViewController;
     while (rootVC.presentedViewController) {
         rootVC = rootVC.presentedViewController;
     }
-    return rootVC;
-}
-
-- (void)showActionMenu {
-    UIViewController *rootVC = [self topMostController];
-    if (!rootVC || [rootVC isKindOfClass:[UIAlertController class]] || [rootVC isKindOfClass:[UIColorPickerViewController class]]) return;
+    if (!rootVC || [rootVC isKindOfClass:[AccentColorSheetViewController class]]) return;
 
     UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
     [haptic impactOccurred];
 
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"CCCustomCColor"
-                                                                   message:@"Настройка акцентного цвета TikTok"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    AccentColorSheetViewController *sheetVC = [[AccentColorSheetViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    sheetVC.onColorChanged = ^{
+        [weakSelf refreshAllWindows];
+    };
 
-    [sheet addAction:[UIAlertAction actionWithTitle:@"🎨 Выбрать свой цвет (Палитра)" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-        if (isRGBModeEnabled) {
-            isRGBModeEnabled = NO;
-            [[NSUserDefaults standardUserDefaults] setBool:NO forKey:kRGBModeKey];
-            [rgbTimer invalidate];
+    if (@available(iOS 15.0, *)) {
+        UISheetPresentationController *sheet = sheetVC.sheetPresentationController;
+        if (sheet) {
+            sheet.detents = @[
+                [UISheetPresentationControllerDetent mediumDetent]
+            ];
+            sheet.prefersGrabberVisible = NO;
+            sheet.preferredCornerRadius = 24.0;
         }
-        [self presentColorPicker];
-    }]];
-
-    NSString *rgbTitle = isRGBModeEnabled ? @"🌈 RGB-перелив: ВКЛ (Выключить)" : @"🌈 RGB-перелив (Радужный режим)";
-    [sheet addAction:[UIAlertAction actionWithTitle:rgbTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-        [self toggleRGBMode];
-    }]];
-
-    [sheet addAction:[UIAlertAction actionWithTitle:@"⚡ Неоновый голубой (#00F2EA)" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-        isRGBModeEnabled = NO;
-        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:kRGBModeKey];
-        cachedAccentColor = ColorFromHex(@"#00F2EA");
-        [[NSUserDefaults standardUserDefaults] setObject:@"#00F2EA" forKey:kAccentColorHexKey];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-        [self refreshAllWindows];
-    }]];
-
-    [sheet addAction:[UIAlertAction actionWithTitle:@"🔄 Сбросить на сток (#FE2C55)" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
-        isRGBModeEnabled = NO;
-        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:kRGBModeKey];
-        cachedAccentColor = ColorFromHex(@"#FE2C55");
-        [[NSUserDefaults standardUserDefaults] setObject:@"#FE2C55" forKey:kAccentColorHexKey];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-        [self refreshAllWindows];
-    }]];
-
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
-
-    [rootVC presentViewController:sheet animated:YES completion:nil];
-}
-
-- (void)presentColorPicker {
-    if (@available(iOS 14.0, *)) {
-        UIViewController *rootVC = [self topMostController];
-        if (!rootVC) return;
-
-        UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
-        picker.selectedColor = GetCustomAccentColor();
-        picker.supportsAlpha = NO;
-        picker.delegate = self;
-        [rootVC presentViewController:picker animated:YES completion:nil];
     }
-}
 
-- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
-    UIColor *newColor = viewController.selectedColor;
-    cachedAccentColor = newColor;
-
-    NSString *hex = HexFromColor(newColor);
-    [[NSUserDefaults standardUserDefaults] setObject:hex forKey:kAccentColorHexKey];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-
-    [self refreshAllWindows];
+    [rootVC presentViewController:sheetVC animated:YES completion:nil];
 }
 
 @end
@@ -464,8 +593,11 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UIImageView (CustomAccent)
 - (void)cc_setImage:(UIImage *)image {
-    UIImage *processed = RecolorHeartImageIfNeeded(image);
-    [self cc_setImage:processed];
+    if (IsLikelyLikeHeartView(self)) {
+        [self cc_setImage:RecolorLikeHeartOnly(image)];
+        return;
+    }
+    [self cc_setImage:image];
 }
 @end
 
@@ -491,7 +623,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UIView (CustomAccent)
 - (void)cc_setBackgroundColor:(UIColor *)color {
-    if (IsTikTokBrandPink(color)) {
+    if (self.tag != 778899 && IsTikTokBrandPink(color)) {
         [self cc_setBackgroundColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
@@ -499,7 +631,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 
 - (void)cc_setTintColor:(UIColor *)color {
-    if (IsTikTokBrandPink(color)) {
+    if (self.tag != 778899 && IsTikTokBrandPink(color)) {
         [self cc_setTintColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
@@ -508,12 +640,21 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 - (void)cc_didMoveToWindow {
     [self cc_didMoveToWindow];
-    if (self.window) {
+    if (self.window && self.tag != 778899) {
         if (IsTikTokBrandPink(self.backgroundColor)) {
             self.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.backgroundColor.CGColor)];
         }
         if (IsTikTokBrandPink(self.tintColor)) {
             self.tintColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.tintColor.CGColor)];
+        }
+        if ([self isKindOfClass:[UIImageView class]] && IsLikelyLikeHeartView(self)) {
+            UIImageView *iv = (UIImageView *)self;
+            if (iv.image) {
+                UIImage *recolored = RecolorLikeHeartOnly(iv.image);
+                if (recolored != iv.image) {
+                    iv.image = recolored;
+                }
+            }
         }
     }
 }
@@ -539,8 +680,11 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 
 - (void)cc_setImage:(UIImage *)image forState:(UIControlState)state {
-    UIImage *processed = RecolorHeartImageIfNeeded(image);
-    [self cc_setImage:processed forState:state];
+    if (IsLikelyLikeHeartView(self)) {
+        [self cc_setImage:RecolorLikeHeartOnly(image) forState:state];
+        return;
+    }
+    [self cc_setImage:image forState:state];
 }
 @end
 
