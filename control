@@ -1,0 +1,8 @@
+Package: com.custom.tiktokaccent
+Name: TikTokAccentColor
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Custom accent color & live color picker for TikTok
+Maintainer: Dev
+Author: Dev
+Section: Tweaks
