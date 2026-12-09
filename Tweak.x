@@ -93,14 +93,17 @@ static void RefreshViewHierarchy(UIView *view) {
 }
 
 - (UIWindow *)getActiveWindow {
-    for (UIWindowScene *scene in [UIApplication sharedApplication].connectedScenes) {
-        if (scene.activationState == UISceneActivationStateForegroundActive) {
-            for (UIWindow *w in scene.windows) {
+    UIWindow *fallbackWindow = nil;
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if ([scene isKindOfClass:[UIWindowScene class]]) {
+            UIWindowScene *windowScene = (UIWindowScene *)scene;
+            for (UIWindow *w in windowScene.windows) {
                 if (w.isKeyWindow) return w;
+                if (!fallbackWindow) fallbackWindow = w;
             }
         }
     }
-    return [UIApplication sharedApplication].windows.firstObject;
+    return fallbackWindow;
 }
 
 - (void)attachGestureToWindow:(UIWindow *)window {
