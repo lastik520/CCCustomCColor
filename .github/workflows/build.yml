@@ -16,9 +16,9 @@ jobs:
       - name: Install Dependencies, Theos & SDK
         run: |
           brew install ldid dpkg
-          git clone --recursive https://github.com $HOME/theos
+          git clone --recursive https://github.com "$HOME/theos"
           curl -L https://github.com | tar -xz
-          mv sdks-master/*.sdk $HOME/theos/sdks/
+          mv sdks-master/*.sdk "$HOME/theos/sdks/"
           rm -rf sdks-master
 
       - name: Build Tweak (.deb & .dylib)
