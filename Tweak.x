@@ -1,11 +1,9 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
-#import <objc/runtime.h>
 
 static NSString *const kAccentColorHexKey = @"CustomTikTokAccentHex";
 static UIColor *cachedAccentColor = nil;
 
-// Конвертация HEX в UIColor
 static UIColor *ColorFromHex(NSString *hexString) {
     if (!hexString || hexString.length == 0) return nil;
     unsigned rgbValue = 0;
@@ -20,7 +18,6 @@ static UIColor *ColorFromHex(NSString *hexString) {
                            alpha:1.0];
 }
 
-// Конвертация UIColor в HEX
 static NSString *HexFromColor(UIColor *color) {
     CGFloat r = 0, g = 0, b = 0, a = 0;
     if (![color getRed:&r green:&g blue:&b alpha:&a]) return @"#8A2BE2";
@@ -28,7 +25,6 @@ static NSString *HexFromColor(UIColor *color) {
             lroundf(r * 255), lroundf(g * 255), lroundf(b * 255)];
 }
 
-// Получение текущего выбранного цвета (по умолчанию фиолетовый #8A2BE2)
 static UIColor *GetCustomAccentColor(void) {
     if (!cachedAccentColor) {
         NSString *savedHex = [[NSUserDefaults standardUserDefaults] stringForKey:kAccentColorHexKey];
@@ -41,155 +37,109 @@ static UIColor *GetCustomAccentColor(void) {
     return cachedAccentColor;
 }
 
-// Проверка CGColor на принадлежность к розово-красному бренду TikTok (#FE2C55, #FF2C55, #EA284E и т.д.)
-static BOOL IsTikTokBrandPinkCG(CGColorRef cgColor) {
-    if (!cgColor) return NO;
-    size_t numComponents = CGColorGetNumberOfComponents(cgColor);
-    const CGFloat *components = CGColorGetComponents(cgColor);
-    
-    CGFloat r = 0, g = 0, b = 0, a = 1.0;
-    if (numComponents == 4) {
-        r = components[0];
-        g = components[1];
-        b = components[2];
-        a = components[3];
-    } else if (numComponents == 2) {
-        // Grayscale (не наш розовый цвет)
-        return NO;
-    } else {
-        UIColor *uiColor = [UIColor colorWithCGColor:cgColor];
-        if (![uiColor getRed:&r green:&g blue:&b alpha:&a]) return NO;
-    }
-
-    if (a < 0.25) return NO;
-
-    // Широкий охват всех фирменных розово-красных оттенков TikTok (включая состояния нажатия и затемнения)
-    // Обычно в TikTok это R: 0.78..1.0, G: 0.05..0.32, B: 0.20..0.48
-    BOOL isBrandPink = (r >= 0.78 && r <= 1.0) &&
-                       (g >= 0.05 && g <= 0.32) &&
-                       (b >= 0.20 && b <= 0.48) &&
-                       (r > g * 2.2) &&
-                       (r > b * 1.6);
-    return isBrandPink;
-}
-
 static BOOL IsTikTokBrandPink(UIColor *color) {
     if (!color) return NO;
-    return IsTikTokBrandPinkCG(color.CGColor);
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) return NO;
+    if (a < 0.45) return NO;
+
+    return (r >= 0.85 && r <= 1.0) &&
+           (g >= 0.05 && g <= 0.30) &&
+           (b >= 0.22 && b <= 0.46);
 }
 
-static UIColor *ReplaceIfBrandPink(UIColor *color) {
-    if (!color) return nil;
-    if (IsTikTokBrandPink(color)) {
-        CGFloat alpha = CGColorGetAlpha(color.CGColor);
-        return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
-    }
-    return color;
-}
-
-static CGColorRef ReplaceIfBrandPinkCG(CGColorRef cgColor) {
-    if (!cgColor) return nil;
-    if (IsTikTokBrandPinkCG(cgColor)) {
-        CGFloat alpha = CGColorGetAlpha(cgColor);
-        return [[GetCustomAccentColor() colorWithAlphaComponent:alpha] CGColor];
-    }
-    return cgColor;
-}
-
-// Рекурсивное обновление уже отрисованных элементов на экране
-static void RefreshViewTreeColors(UIView *view) {
+static void RefreshViewHierarchy(UIView *view) {
     if (!view) return;
-    
     if (IsTikTokBrandPink(view.backgroundColor)) {
-        view.backgroundColor = ReplaceIfBrandPink(view.backgroundColor);
+        view.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(view.backgroundColor.CGColor)];
     }
     if (IsTikTokBrandPink(view.tintColor)) {
-        view.tintColor = ReplaceIfBrandPink(view.tintColor);
+        view.tintColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(view.tintColor.CGColor)];
     }
-    if (IsTikTokBrandPinkCG(view.layer.backgroundColor)) {
-        view.layer.backgroundColor = ReplaceIfBrandPinkCG(view.layer.backgroundColor);
-    }
-    if (IsTikTokBrandPinkCG(view.layer.borderColor)) {
-        view.layer.borderColor = ReplaceIfBrandPinkCG(view.layer.borderColor);
-    }
-    
     if ([view isKindOfClass:[UILabel class]]) {
         UILabel *lbl = (UILabel *)view;
         if (IsTikTokBrandPink(lbl.textColor)) {
-            lbl.textColor = ReplaceIfBrandPink(lbl.textColor);
-        }
-    } else if ([view isKindOfClass:[UIButton class]]) {
-        UIButton *btn = (UIButton *)view;
-        UIColor *normalColor = [btn titleColorForState:UIControlStateNormal];
-        if (IsTikTokBrandPink(normalColor)) {
-            [btn setTitleColor:ReplaceIfBrandPink(normalColor) forState:UIControlStateNormal];
-        }
-        UIColor *hlColor = [btn titleColorForState:UIControlStateHighlighted];
-        if (IsTikTokBrandPink(hlColor)) {
-            [btn setTitleColor:ReplaceIfBrandPink(hlColor) forState:UIControlStateHighlighted];
-        }
-        UIColor *selColor = [btn titleColorForState:UIControlStateSelected];
-        if (IsTikTokBrandPink(selColor)) {
-            [btn setTitleColor:ReplaceIfBrandPink(selColor) forState:UIControlStateSelected];
-        }
-    } else if ([view isKindOfClass:[UIImageView class]]) {
-        UIImageView *iv = (UIImageView *)view;
-        if (iv.image && IsTikTokBrandPink(iv.tintColor)) {
-            iv.image = [iv.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-            iv.tintColor = ReplaceIfBrandPink(iv.tintColor);
-        }
-    } else if ([view isKindOfClass:[UISwitch class]]) {
-        UISwitch *sw = (UISwitch *)view;
-        if (IsTikTokBrandPink(sw.onTintColor)) {
-            sw.onTintColor = ReplaceIfBrandPink(sw.onTintColor);
-        }
-    } else if ([view isKindOfClass:[UIProgressView class]]) {
-        UIProgressView *pv = (UIProgressView *)view;
-        if (IsTikTokBrandPink(pv.progressTintColor)) {
-            pv.progressTintColor = ReplaceIfBrandPink(pv.progressTintColor);
+            lbl.textColor = GetCustomAccentColor();
         }
     }
-
+    if ([view isKindOfClass:[UIButton class]]) {
+        UIButton *btn = (UIButton *)view;
+        UIColor *titleColor = [btn titleColorForState:UIControlStateNormal];
+        if (IsTikTokBrandPink(titleColor)) {
+            [btn setTitleColor:GetCustomAccentColor() forState:UIControlStateNormal];
+        }
+    }
     for (UIView *subview in view.subviews) {
-        RefreshViewTreeColors(subview);
+        RefreshViewHierarchy(subview);
     }
 }
 
-// Контроллер палитры цветов iOS
-@interface AccentColorPickerDelegate : NSObject <UIColorPickerViewControllerDelegate>
+@interface AccentColorController : NSObject <UIColorPickerViewControllerDelegate, UIGestureRecognizerDelegate>
 + (instancetype)sharedInstance;
+- (void)attachGestureToWindow:(UIWindow *)window;
+- (void)handleTwoFingerLongPress:(UILongPressGestureRecognizer *)gesture;
 - (void)presentColorPicker;
 @end
 
-@implementation AccentColorPickerDelegate
+@implementation AccentColorController
 
 + (instancetype)sharedInstance {
-    static AccentColorPickerDelegate *instance = nil;
+    static AccentColorController *instance = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        instance = [[AccentColorPickerDelegate alloc] init];
+        instance = [[AccentColorController alloc] init];
     });
     return instance;
 }
 
-- (void)presentColorPicker {
-    if (@available(iOS 14.0, *)) {
-        UIWindow *keyWindow = nil;
-        for (UIWindowScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if (scene.activationState == UISceneActivationStateForegroundActive) {
-                for (UIWindow *w in scene.windows) {
-                    if (w.isKeyWindow) {
-                        keyWindow = w;
-                        break;
-                    }
-                }
+- (UIWindow *)getActiveWindow {
+    for (UIWindowScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (scene.activationState == UISceneActivationStateForegroundActive) {
+            for (UIWindow *w in scene.windows) {
+                if (w.isKeyWindow) return w;
             }
         }
+    }
+    return [UIApplication sharedApplication].windows.firstObject;
+}
+
+- (void)attachGestureToWindow:(UIWindow *)window {
+    if (!window) return;
+    for (UIGestureRecognizer *gr in window.gestureRecognizers) {
+        if ([gr.name isEqualToString:@"TikTokAccentTwoFingerHold"]) return;
+    }
+
+    UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc]
+        initWithTarget:self
+                action:@selector(handleTwoFingerLongPress:)];
+    longPress.name = @"TikTokAccentTwoFingerHold";
+    longPress.numberOfTouchesRequired = 2;
+    longPress.minimumPressDuration = 5.0;
+    longPress.cancelsTouchesInView = NO;
+    longPress.delegate = self;
+    [window addGestureRecognizer:longPress];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
+}
+
+- (void)handleTwoFingerLongPress:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [haptic impactOccurred];
+        [self presentColorPicker];
+    }
+}
+
+- (void)presentColorPicker {
+    if (@available(iOS 14.0, *)) {
+        UIWindow *keyWindow = [self getActiveWindow];
         UIViewController *rootVC = keyWindow.rootViewController;
         while (rootVC.presentedViewController) {
             rootVC = rootVC.presentedViewController;
         }
-        if (!rootVC) return;
+        if (!rootVC || [rootVC isKindOfClass:[UIColorPickerViewController class]]) return;
 
         UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
         picker.selectedColor = GetCustomAccentColor();
@@ -202,87 +152,51 @@ static void RefreshViewTreeColors(UIView *view) {
 - (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
     UIColor *newColor = viewController.selectedColor;
     cachedAccentColor = newColor;
+
     NSString *hex = HexFromColor(newColor);
     [[NSUserDefaults standardUserDefaults] setObject:hex forKey:kAccentColorHexKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
 
-    // Обновляем цвета во всех открытых окнах
-    for (UIWindowScene *scene in [UIApplication sharedApplication].connectedScenes) {
-        for (UIWindow *w in scene.windows) {
-            RefreshViewTreeColors(w);
-        }
-    }
+    UIWindow *keyWindow = [self getActiveWindow];
+    RefreshViewHierarchy(keyWindow);
 }
 
 @end
 
-// 1. Глобальный перехват создания цветов (покрывает 90% кастомных движков отрисовки TikTok)
 %hook UIColor
 
 + (UIColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
-    UIColor *origColor = %orig;
-    return ReplaceIfBrandPink(origColor);
-}
-
-+ (UIColor *)colorWithDisplayP3Red:(CGFloat)displayP3Red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
-    UIColor *origColor = %orig;
-    return ReplaceIfBrandPink(origColor);
-}
-
-%end
-
-// 2. Перехват низкоуровневых слоев CALayer (кнопки, скругленные плашки, прогресс-бары, бордеры)
-%hook CALayer
-
-- (void)setBackgroundColor:(CGColorRef)backgroundColor {
-    %orig(ReplaceIfBrandPinkCG(backgroundColor));
-}
-
-- (void)setBorderColor:(CGColorRef)borderColor {
-    %orig(ReplaceIfBrandPinkCG(borderColor));
-}
-
-%end
-
-%hook CAShapeLayer
-
-- (void)setFillColor:(CGColorRef)fillColor {
-    %orig(ReplaceIfBrandPinkCG(fillColor));
-}
-
-- (void)setStrokeColor:(CGColorRef)strokeColor {
-    %orig(ReplaceIfBrandPinkCG(strokeColor));
-}
-
-%end
-
-%hook CAGradientLayer
-
-- (void)setColors:(NSArray *)colors {
-    if (!colors || colors.count == 0) {
-        %orig;
-        return;
+    if (alpha >= 0.45 && (red >= 0.85 && red <= 1.0) && (green >= 0.05 && green <= 0.30) && (blue >= 0.22 && blue <= 0.46)) {
+        return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
     }
-    NSMutableArray *newColors = [NSMutableArray arrayWithCapacity:colors.count];
-    for (id item in colors) {
-        CGColorRef cg = (__bridge CGColorRef)item;
-        CGColorRef replaced = ReplaceIfBrandPinkCG(cg);
-        [newColors addObject:(__bridge id)replaced];
+    return %orig;
+}
+
++ (UIColor *)colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
+    if (alpha >= 0.45 && (red >= 0.85 && red <= 1.0) && (green >= 0.05 && green <= 0.30) && (blue >= 0.22 && blue <= 0.46)) {
+        return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
     }
-    %orig(newColors);
+    return %orig;
 }
 
 %end
 
-// 3. Перехват системных UIView, UILabel, UIButton, UISwitch, UIProgressView
 %hook UIView
 
 - (void)setBackgroundColor:(UIColor *)color {
-    %orig(ReplaceIfBrandPink(color));
+    if (IsTikTokBrandPink(color)) {
+        %orig([GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]);
+        return;
+    }
+    %orig;
 }
 
 - (void)setTintColor:(UIColor *)color {
-    %orig(ReplaceIfBrandPink(color));
+    if (IsTikTokBrandPink(color)) {
+        %orig([GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]);
+        return;
+    }
+    %orig;
 }
 
 %end
@@ -290,91 +204,27 @@ static void RefreshViewTreeColors(UIView *view) {
 %hook UILabel
 
 - (void)setTextColor:(UIColor *)color {
-    %orig(ReplaceIfBrandPink(color));
-}
-
-%end
-
-%hook UIButton
-
-- (void)setTitleColor:(UIColor *)color forState:(UIControlState)state {
-    %orig(ReplaceIfBrandPink(color), state);
-}
-
-%end
-
-%hook UISwitch
-
-- (void)setOnTintColor:(UIColor *)color {
-    %orig(ReplaceIfBrandPink(color));
-}
-
-%end
-
-%hook UIProgressView
-
-- (void)setProgressTintColor:(UIColor *)color {
-    %orig(ReplaceIfBrandPink(color));
-}
-
-%end
-
-// 4. Перехват атрибутированного текста (хештеги, ссылки, счетчики, никнеймы)
-%hook NSAttributedString
-
-- (instancetype)initWithString:(NSString *)str attributes:(NSDictionary<NSAttributedStringKey, id> *)attrs {
-    if (attrs && attrs[NSForegroundColorAttributeName]) {
-        UIColor *fg = attrs[NSForegroundColorAttributeName];
-        if ([fg isKindOfClass:[UIColor class]] && IsTikTokBrandPink(fg)) {
-            NSMutableDictionary *newAttrs = [attrs mutableCopy];
-            newAttrs[NSForegroundColorAttributeName] = ReplaceIfBrandPink(fg);
-            return %orig(str, newAttrs);
-        }
-    }
-    return %orig;
-}
-
-%end
-
-%hook NSMutableAttributedString
-
-- (void)addAttribute:(NSAttributedStringKey)name value:(id)value range:(NSRange)range {
-    if ([name isEqualToString:NSForegroundColorAttributeName] && [value isKindOfClass:[UIColor class]]) {
-        value = ReplaceIfBrandPink((UIColor *)value);
-    }
-    %orig(name, value, range);
-}
-
-- (void)setAttributes:(NSDictionary<NSAttributedStringKey, id> *)attrs range:(NSRange)range {
-    if (attrs && attrs[NSForegroundColorAttributeName]) {
-        UIColor *fg = attrs[NSForegroundColorAttributeName];
-        if ([fg isKindOfClass:[UIColor class]] && IsTikTokBrandPink(fg)) {
-            NSMutableDictionary *newAttrs = [attrs mutableCopy];
-            newAttrs[NSForegroundColorAttributeName] = ReplaceIfBrandPink(fg);
-            %orig(newAttrs, range);
-            return;
-        }
+    if (IsTikTokBrandPink(color)) {
+        %orig([GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]);
+        return;
     }
     %orig;
 }
 
 %end
 
-// 5. Жест вызова палитры (тап тремя пальцами в любом месте экрана)
 %hook UIWindow
 
 - (void)makeKeyAndVisible {
     %orig;
-    static BOOL gestureAdded = NO;
-    if (!gestureAdded) {
-        UITapGestureRecognizer *threeFingerTap = [[UITapGestureRecognizer alloc]
-            initWithTarget:[AccentColorPickerDelegate sharedInstance]
-                    action:@selector(presentColorPicker)];
-        threeFingerTap.numberOfTouchesRequired = 3;
-        threeFingerTap.numberOfTapsRequired = 1;
-        [self addGestureRecognizer:threeFingerTap];
-        gestureAdded = YES;
-    }
+    [[AccentColorController sharedInstance] attachGestureToWindow:self];
 }
 
 %end
+
+%ctor {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIWindow *win = [[AccentColorController sharedInstance] getActiveWindow];
+        [[AccentColorController sharedInstance] attachGestureToWindow:win];
+    });
+}
