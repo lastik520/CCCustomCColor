@@ -38,15 +38,25 @@ static UIColor *GetCustomAccentColor(void) {
     return cachedAccentColor;
 }
 
-// Максимально точная и широкая проверка всех фирменных розово-красных оттенков TikTok
 static BOOL IsTikTokBrandPinkRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     if (a < 0.35) return NO;
-    // Охватываем #FE2C55, #FF2C55, #EA284E, #F92A51, #FF3B5C, #FE2B54 и P3-вариации
     BOOL isRedDominant = (r >= 0.78 && r <= 1.0);
     BOOL isGreenLow = (g >= 0.02 && g <= 0.38);
     BOOL isBluePinkish = (b >= 0.16 && b <= 0.52);
     BOOL isPinkRatio = (r - g >= 0.50) && (b >= g * 0.85);
     return isRedDominant && isGreenLow && isBluePinkish && isPinkRatio;
+}
+
+static BOOL IsTikTokBrandCGColor(CGColorRef cg) {
+    if (!cg) return NO;
+    size_t count = CGColorGetNumberOfComponents(cg);
+    const CGFloat *comps = CGColorGetComponents(cg);
+    if (!comps || count < 3) return NO;
+    CGFloat r = comps[0];
+    CGFloat g = comps[1];
+    CGFloat b = comps[2];
+    CGFloat a = (count >= 4) ? comps[3] : 1.0;
+    return IsTikTokBrandPinkRGBA(r, g, b, a);
 }
 
 static BOOL IsTikTokBrandPink(UIColor *color) {
@@ -55,36 +65,11 @@ static BOOL IsTikTokBrandPink(UIColor *color) {
     if ([color getRed:&r green:&g blue:&b alpha:&a]) {
         return IsTikTokBrandPinkRGBA(r, g, b, a);
     }
-    CGColorRef cg = color.CGColor;
-    if (!cg) return NO;
-    size_t count = CGColorGetNumberOfComponents(cg);
-    const CGFloat *comps = CGColorGetComponents(cg);
-    if (count >= 3) {
-        r = comps[0]; g = comps[1]; b = comps[2];
-        a = (count >= 4) ? comps[3] : 1.0;
-        return IsTikTokBrandPinkRGBA(r, g, b, a);
-    }
-    return NO;
+    return IsTikTokBrandCGColor(color.CGColor);
 }
 
-static BOOL IsTikTokBrandCGColor(CGColorRef cgColor) {
-    if (!cgColor) return NO;
-    return IsTikTokBrandPink([UIColor colorWithCGColor:cgColor]);
-}
-
-// Перекраска UIImage с шаблоном или доминирующим розовым цветом TikTok
-static UIImage *TintImageIfBrandPink(UIImage *image) {
-    if (!image) return nil;
-    if (image.renderingMode == UIImageRenderingModeAlwaysTemplate) {
-        return image;
-    }
-    return image;
-}
-
-// Глубокий рекурсивный обход всех слоев (CALayer, CAShapeLayer, CAGradientLayer)
 static void RefreshLayerHierarchy(CALayer *layer) {
     if (!layer) return;
-
     if (IsTikTokBrandCGColor(layer.backgroundColor)) {
         CGFloat a = CGColorGetAlpha(layer.backgroundColor);
         layer.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:a].CGColor;
@@ -104,37 +89,14 @@ static void RefreshLayerHierarchy(CALayer *layer) {
             shape.strokeColor = [GetCustomAccentColor() colorWithAlphaComponent:a].CGColor;
         }
     }
-    if ([layer isKindOfClass:[CAGradientLayer class]]) {
-        CAGradientLayer *grad = (CAGradientLayer *)layer;
-        if (grad.colors.count > 0) {
-            NSMutableArray *newColors = [NSMutableArray arrayWithCapacity:grad.colors.count];
-            BOOL changed = NO;
-            for (id cgObj in grad.colors) {
-                CGColorRef cg = (__bridge CGColorRef)cgObj;
-                if (IsTikTokBrandCGColor(cg)) {
-                    CGFloat a = CGColorGetAlpha(cg);
-                    [newColors addObject:(id)[GetCustomAccentColor() colorWithAlphaComponent:a].CGColor];
-                    changed = YES;
-                } else {
-                    [newColors addObject:cgObj];
-                }
-            }
-            if (changed) {
-                grad.colors = newColors;
-            }
-        }
-    }
-
     NSArray *sublayers = [layer.sublayers copy];
     for (CALayer *sublayer in sublayers) {
         RefreshLayerHierarchy(sublayer);
     }
 }
 
-// Глубокий рекурсивный обход всех UIView, кнопок, текстов, прогресс-баров и свитчей
 static void RefreshViewHierarchy(UIView *view) {
     if (!view) return;
-
     if (IsTikTokBrandPink(view.backgroundColor)) {
         CGFloat a = CGColorGetAlpha(view.backgroundColor.CGColor);
         view.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:a];
@@ -171,9 +133,7 @@ static void RefreshViewHierarchy(UIView *view) {
             sw.onTintColor = GetCustomAccentColor();
         }
     }
-
     RefreshLayerHierarchy(view.layer);
-
     NSArray *subviews = [view.subviews copy];
     for (UIView *subview in subviews) {
         RefreshViewHierarchy(subview);
@@ -230,13 +190,12 @@ static void RefreshViewHierarchy(UIView *view) {
         if ([gr.name isEqualToString:@"TikTokAccentTwoFingerFiveTaps"]) return;
     }
 
-    // 5 одновременных тапов 2 пальцами по экрану
     UITapGestureRecognizer *fiveTapTwoFingers = [[UITapGestureRecognizer alloc]
         initWithTarget:self
                 action:@selector(handleTwoFingerFiveTaps:)];
     fiveTapTwoFingers.name = @"TikTokAccentTwoFingerFiveTaps";
-    fiveTapTwoFingers.numberOfTouchesRequired = 2; // 2 пальца одновременно
-    fiveTapTwoFingers.numberOfTapsRequired = 5;    // 5 нажатий подряд
+    fiveTapTwoFingers.numberOfTouchesRequired = 2;
+    fiveTapTwoFingers.numberOfTapsRequired = 5;
     fiveTapTwoFingers.cancelsTouchesInView = NO;
     fiveTapTwoFingers.delaysTouchesBegan = NO;
     fiveTapTwoFingers.delaysTouchesEnded = NO;
@@ -244,7 +203,6 @@ static void RefreshViewHierarchy(UIView *view) {
     [window addGestureRecognizer:fiveTapTwoFingers];
 }
 
-// Разрешаем распознавание жеста поверх всех внутренних свайпов и кнопок TikTok
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return YES;
 }
@@ -308,7 +266,6 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     }
 }
 
-// 1. Хуки создания цветов в UIColor
 @implementation UIColor (CustomAccent)
 + (UIColor *)cc_colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
     if (IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
@@ -330,35 +287,6 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
         return GetCustomAccentColor();
     }
     return orig;
-}
-
-+ (UIColor *)cc_colorWithCGColor:(CGColorRef)cgColor {
-    if (IsTikTokBrandCGColor(cgColor)) {
-        CGFloat a = CGColorGetAlpha(cgColor);
-        return [GetCustomAccentColor() colorWithAlphaComponent:a];
-    }
-    return [self cc_colorWithCGColor:cgColor];
-}
-@end
-
-// 2. Хуки графических слоев (кнопки, обводки, шейпы, градиенты)
-@implementation CALayer (CustomAccent)
-- (void)cc_setBackgroundColor:(CGColorRef)color {
-    if (IsTikTokBrandCGColor(color)) {
-        CGFloat a = CGColorGetAlpha(color);
-        [self cc_setBackgroundColor:[GetCustomAccentColor() colorWithAlphaComponent:a].CGColor];
-        return;
-    }
-    [self cc_setBackgroundColor:color];
-}
-
-- (void)cc_setBorderColor:(CGColorRef)color {
-    if (IsTikTokBrandCGColor(color)) {
-        CGFloat a = CGColorGetAlpha(color);
-        [self cc_setBorderColor:[GetCustomAccentColor() colorWithAlphaComponent:a].CGColor];
-        return;
-    }
-    [self cc_setBorderColor:color];
 }
 @end
 
@@ -382,31 +310,6 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 @end
 
-@implementation CAGradientLayer (CustomAccent)
-- (void)cc_setColors:(NSArray *)colors {
-    if (colors.count > 0) {
-        NSMutableArray *newColors = [NSMutableArray arrayWithCapacity:colors.count];
-        BOOL changed = NO;
-        for (id cgObj in colors) {
-            CGColorRef cg = (__bridge CGColorRef)cgObj;
-            if (IsTikTokBrandCGColor(cg)) {
-                CGFloat a = CGColorGetAlpha(cg);
-                [newColors addObject:(id)[GetCustomAccentColor() colorWithAlphaComponent:a].CGColor];
-                changed = YES;
-            } else {
-                [newColors addObject:cgObj];
-            }
-        }
-        if (changed) {
-            [self cc_setColors:newColors];
-            return;
-        }
-    }
-    [self cc_setColors:colors];
-}
-@end
-
-// 3. Хуки UIView, UILabel, UIButton, UIProgressView, UISwitch
 @implementation UIView (CustomAccent)
 - (void)cc_setBackgroundColor:(UIColor *)color {
     if (IsTikTokBrandPink(color)) {
@@ -477,7 +380,6 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 @end
 
-// 4. Хук UIWindow для жеста (5 нажатий 2 пальцами)
 @implementation UIWindow (CustomAccent)
 - (void)cc_makeKeyAndVisible {
     [self cc_makeKeyAndVisible];
@@ -490,13 +392,9 @@ static void InitCustomAccentTweak(void) {
     SwizzleClassMethod([UIColor class], @selector(colorWithRed:green:blue:alpha:), @selector(cc_colorWithRed:green:blue:alpha:));
     SwizzleClassMethod([UIColor class], @selector(colorWithDisplayP3Red:green:blue:alpha:), @selector(cc_colorWithDisplayP3Red:green:blue:alpha:));
     SwizzleClassMethod([UIColor class], @selector(colorNamed:), @selector(cc_colorNamed:));
-    SwizzleClassMethod([UIColor class], @selector(colorWithCGColor:), @selector(cc_colorWithCGColor:));
 
-    SwizzleInstanceMethod([CALayer class], @selector(setBackgroundColor:), @selector(cc_setBackgroundColor:));
-    SwizzleInstanceMethod([CALayer class], @selector(setBorderColor:), @selector(cc_setBorderColor:));
     SwizzleInstanceMethod([CAShapeLayer class], @selector(setFillColor:), @selector(cc_setFillColor:));
     SwizzleInstanceMethod([CAShapeLayer class], @selector(setStrokeColor:), @selector(cc_setStrokeColor:));
-    SwizzleInstanceMethod([CAGradientLayer class], @selector(setColors:), @selector(cc_setColors:));
 
     SwizzleInstanceMethod([UIView class], @selector(setBackgroundColor:), @selector(cc_setBackgroundColor:));
     SwizzleInstanceMethod([UIView class], @selector(setTintColor:), @selector(cc_setTintColor:));
@@ -507,7 +405,6 @@ static void InitCustomAccentTweak(void) {
     SwizzleInstanceMethod([UISwitch class], @selector(setOnTintColor:), @selector(cc_setOnTintColor:));
     SwizzleInstanceMethod([UIWindow class], @selector(makeKeyAndVisible), @selector(cc_makeKeyAndVisible));
 
-    // Периодическая привязка жеста и обновление экрана после запуска TikTok
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIWindow *win = [[AccentColorController sharedInstance] getActiveWindow];
         [[AccentColorController sharedInstance] attachGestureToWindow:win];
