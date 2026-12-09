@@ -16,11 +16,13 @@ jobs:
       - name: Install Dependencies, Theos & SDK
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot git perl clang build-essential curl unzip
-          bash -c "$(curl -fsSL https://githubusercontent.com)"
-          rm -rf ~/theos/sdks/*.sdk
-          curl -L "https://github.com" | tar -xz
-          mv sdks-master/*.sdk ~/theos/sdks/
+          sudo apt-get install -y fakeroot git perl clang build-essential curl unzip ldid
+          D_RAW="https://githubusercontent.com"
+          D_GH="github.com"
+          bash -c "$(curl -fsSL "https://${D_RAW}/theos/theos/master/bin/install-theos")"
+          rm -rf "$HOME/theos/sdks/"*.sdk
+          curl -L "https://${D_GH}/theos/sdks/archive/refs/heads/master.tar.gz" | tar -xz
+          mv sdks-master/*.sdk "$HOME/theos/sdks/"
           rm -rf sdks-master
 
       - name: Build Tweak (.deb & .dylib)
