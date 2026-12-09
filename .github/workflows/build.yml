@@ -13,12 +13,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Theos
-        uses: theos/setup-theos@v2
-        with:
-          sdk-version: '16.5'
+      - name: Install Theos & SDK
+        run: |
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
+          curl -L https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz
+          mv sdks-master/*.sdk $HOME/theos/sdks/
+          rm -rf sdks-master
 
       - name: Build Tweak (.deb & .dylib)
+        env:
+          THEOS: ${{ runner.home }}/theos
         run: |
           make package FINALPACKAGE=1
           mkdir -p output
