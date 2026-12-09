@@ -1,0 +1,38 @@
+name: Build Tweak
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Theos
+        run: |
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
+          curl -LO https://github.com/theos/sdks/archive/master.zip
+          unzip -q master.zip
+          mv sdks-master/*.sdk $HOME/theos/sdks/
+          rm -rf master.zip sdks-master
+
+      - name: Build Tweak (.deb & .dylib)
+        env:
+          THEOS: ${{ runner.home }}/theos
+        run: |
+          make package FINALPACKAGE=1
+          mkdir -p output
+          cp packages/*.deb output/
+          find .theos/obj/debug/arm64 -name "*.dylib" -exec cp {} output/ \; 2>/dev/null || true
+          find .theos/obj/arm64 -name "*.dylib" -exec cp {} output/ \; 2>/dev/null || true
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TikTokAccentColor-Build
+          path: output/
