@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
@@ -15,11 +15,12 @@ jobs:
 
       - name: Install Dependencies, Theos & SDK
         run: |
-          brew install ldid dpkg
-          REPO_HOST="github.com"
-          git clone --recursive "https://${REPO_HOST}/theos/theos.git" "$HOME/theos"
-          curl -L "https://${REPO_HOST}/theos/sdks/archive/refs/heads/master.tar.gz" | tar -xz
-          mv sdks-master/*.sdk "$HOME/theos/sdks/"
+          sudo apt-get update
+          sudo apt-get install -y fakeroot git perl clang build-essential curl unzip
+          bash -c "$(curl -fsSL https://githubusercontent.com)"
+          rm -rf ~/theos/sdks/*.sdk
+          curl -L "https://github.com" | tar -xz
+          mv sdks-master/*.sdk ~/theos/sdks/
           rm -rf sdks-master
 
       - name: Build Tweak (.deb & .dylib)
