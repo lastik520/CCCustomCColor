@@ -21,7 +21,7 @@ static UIColor *ColorFromHex(NSString *hexString) {
 
 static NSString *HexFromColor(UIColor *color) {
     CGFloat r = 0, g = 0, b = 0, a = 0;
-    if (![color getRed:&r green:&g blue:&b alpha:&a]) return @"#866BF2";
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) return @"#33B5E5";
     return [NSString stringWithFormat:@"#%02lX%02lX%02lX",
             lroundf(r * 255), lroundf(g * 255), lroundf(b * 255)];
 }
@@ -30,7 +30,7 @@ static UIColor *GetCustomAccentColor(void) {
     if (!cachedAccentColor) {
         NSString *savedHex = [[NSUserDefaults standardUserDefaults] stringForKey:kAccentColorHexKey];
         if (!savedHex) {
-            savedHex = @"#866BF2";
+            savedHex = @"#33B5E5";
             [[NSUserDefaults standardUserDefaults] setObject:savedHex forKey:kAccentColorHexKey];
         }
         cachedAccentColor = ColorFromHex(savedHex);
@@ -68,7 +68,22 @@ static BOOL IsTikTokBrandPink(UIColor *color) {
     return IsTikTokBrandCGColor(color.CGColor);
 }
 
-// Точечная перекраска ТОЛЬКО иконки лайка (не трогает цветные значки, стикеры и аватарки)
+static BOOL IsStreakCountView(UIView *view) {
+    UIView *curr = view;
+    for (int depth = 0; depth < 7 && curr != nil; depth++) {
+        NSString *clsName = NSStringFromClass([curr class]);
+        if ([clsName containsString:@"Streak"] ||
+            [clsName containsString:@"Flame"] ||
+            [clsName containsString:@"Spark"] ||
+            [clsName containsString:@"Fire"] ||
+            [clsName containsString:@"Consecutive"]) {
+            return YES;
+        }
+        curr = curr.superview;
+    }
+    return NO;
+}
+
 static BOOL IsLikelyLikeHeartView(UIView *view) {
     UIView *curr = view;
     for (int depth = 0; depth < 6 && curr != nil; depth++) {
@@ -184,7 +199,7 @@ static void RefreshLayerHierarchy(CALayer *layer) {
 }
 
 static void RefreshViewHierarchy(UIView *view) {
-    if (!view || view.tag == 778899) return;
+    if (!view || view.tag == 778899 || IsStreakCountView(view)) return;
     if (IsTikTokBrandPink(view.backgroundColor)) {
         CGFloat a = CGColorGetAlpha(view.backgroundColor.CGColor);
         view.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:a];
@@ -246,7 +261,6 @@ static void RefreshViewHierarchy(UIView *view) {
     }
 }
 
-// Кастомное красивое меню на русском языке с предпросмотром и 10 пресетами
 @interface AccentColorSheetViewController : UIViewController <UIColorPickerViewControllerDelegate>
 @property (nonatomic, strong) UILabel *hexLabel;
 @property (nonatomic, strong) UIButton *customPaletteBtn;
@@ -264,18 +278,14 @@ static void RefreshViewHierarchy(UIView *view) {
     self.view.tag = 778899;
     self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.10 alpha:1.0];
 
-    // 10 пресетов: без оранжевого и жёлтого, с твоими #866BF2 и #E98BFF, +3 новых оттенка, а стоковый красный в самом конце
     self.presetHexes = @[
-        @"#866BF2", // Твой мягкий фиолетовый
-        @"#E98BFF", // Твой нежно-сиреневый / розовый
-        @"#8A2BE2", // Насыщенный фиолетовый
-        @"#FF2E93", // Яркая маджента
-        @"#00B0FF", // Небесно-голубой
-        @"#00F2EA", // Фирменный циан TikTok
-        @"#2979FF", // Электрик синий
-        @"#00E676", // Неоново-изумрудный
-        @"#1DE9B6", // Бирюзово-мятный
-        @"#FE2C55"  // Обычный красный (сток в самом конце)
+        @"#33B5E5",
+        @"#00D5FF",
+        @"#866BF2",
+        @"#E98BFF",
+        @"#00C407",
+        @"#00E676",
+        @"#FE2C55"
     ];
     self.presetButtons = [NSMutableArray array];
 
@@ -346,7 +356,7 @@ static void RefreshViewHierarchy(UIView *view) {
     swatchesScroll.contentSize = CGSizeMake(curX - spacing, 64);
 
     UILabel *descLabel = [[UILabel alloc] initWithFrame:CGRectMake(pad, 146, width - pad * 2, 42)];
-    descLabel.text = @"Заменяет розовый акцент TikTok в лайках, кнопках и вкладках. Обычные иконки интерфейса остаются без изменений.";
+    descLabel.text = @"Заменяет розовый акцент TikTok в лайках, кнопках и вкладках. Обычные иконки и огоньки остаются без изменений.";
     descLabel.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
     descLabel.font = [UIFont systemFontOfSize:13.5];
     descLabel.numberOfLines = 0;
@@ -583,6 +593,11 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 
 + (UIColor *)cc_colorNamed:(NSString *)name {
+    if (name && ([name rangeOfString:@"Streak" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                 [name rangeOfString:@"Flame" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                 [name rangeOfString:@"Spark" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
+        return [self cc_colorNamed:name];
+    }
     UIColor *orig = [self cc_colorNamed:name];
     if (IsTikTokBrandPink(orig)) {
         return GetCustomAccentColor();
@@ -623,7 +638,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UIView (CustomAccent)
 - (void)cc_setBackgroundColor:(UIColor *)color {
-    if (self.tag != 778899 && IsTikTokBrandPink(color)) {
+    if (self.tag != 778899 && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setBackgroundColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
@@ -631,7 +646,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 
 - (void)cc_setTintColor:(UIColor *)color {
-    if (self.tag != 778899 && IsTikTokBrandPink(color)) {
+    if (self.tag != 778899 && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setTintColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
@@ -640,7 +655,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 - (void)cc_didMoveToWindow {
     [self cc_didMoveToWindow];
-    if (self.window && self.tag != 778899) {
+    if (self.window && self.tag != 778899 && !IsStreakCountView(self)) {
         if (IsTikTokBrandPink(self.backgroundColor)) {
             self.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.backgroundColor.CGColor)];
         }
@@ -662,7 +677,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UILabel (CustomAccent)
 - (void)cc_setTextColor:(UIColor *)color {
-    if (IsTikTokBrandPink(color)) {
+    if (!IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setTextColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
@@ -672,7 +687,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UIButton (CustomAccent)
 - (void)cc_setTitleColor:(UIColor *)color forState:(UIControlState)state {
-    if (IsTikTokBrandPink(color)) {
+    if (!IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setTitleColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)] forState:state];
         return;
     }
