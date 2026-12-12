@@ -20,13 +20,13 @@ jobs:
       - name: Setup Theos, Toolchain & SDK
         run: |
           export THEOS=$HOME/theos
-          git clone --recursive https://github.com $THEOS
-          
+          git clone --recursive https://github.com/theos/theos.git $THEOS
+
           mkdir -p $THEOS/toolchain/linux/iphone
-          curl -sL https://github.com | tar --lzma -x -C $THEOS/toolchain/linux/iphone --strip-components=2
-          
+          curl -sL https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma | tar --lzma -x -C $THEOS/toolchain/linux/iphone --strip-components=2
+
           mkdir -p $THEOS/sdks
-          curl -sL https://github.com -o sdks.zip
+          curl -sL https://github.com/theos/sdks/archive/refs/heads/master.zip -o sdks.zip
           unzip -q sdks.zip
           mv sdks-master/*.sdk $THEOS/sdks/
           rm -rf sdks.zip sdks-master
