@@ -1,11 +1,8 @@
-TARGET := iphone:clang:latest:13.0
-ARCHS = arm64
+TWEAK_NAME = TikTokAccentColor
 
-include $(THEOS)/makefiles/common.mk
+TikTokAccentColor_FILES = Tweak.x
+TikTokAccentColor_CFLAGS = -fobjc-arc
+TikTokAccentColor_CFLAGS = -fobjc-arc -Wno-error
+TikTokAccentColor_FRAMEWORKS = UIKit CoreGraphics QuartzCore
 
-LIBRARY_NAME = TikTokAccent
-TikTokAccent_FILES = Tweak.m
-TikTokAccent_CFLAGS = -fobjc-arc
-TikTokAccent_FRAMEWORKS = UIKit QuartzCore
-
-include $(THEOS_MAKE_PATH)/library.mk
+include $(THEOS_MAKE_PATH)/tweak.mk
