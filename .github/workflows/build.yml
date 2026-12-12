@@ -8,34 +8,44 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Dependencies, Theos & SDK
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot git perl clang build-essential curl unzip
-          D_RAW="raw"".""githubusercontent"".""com"
-          D_GH="github"".""com"
-          yes "" | bash -c "$(curl -fsSL "https://${D_RAW}/theos/theos/master/bin/install-theos")"
-          rm -rf "$HOME/theos/sdks/"*.sdk
-          curl -L "https://${D_GH}/theos/sdks/archive/refs/heads/master.tar.gz" | tar -xz
-          mv sdks-master/*.sdk "$HOME/theos/sdks/"
-          rm -rf sdks-master
+          sudo apt-get install -y build-essential fakeroot git perl curl unzip libxml2 libtinfo6
 
-      - name: Build Tweak (.deb & .dylib)
+      - name: Setup Theos, Toolchain & SDK
         run: |
-          export THEOS="$HOME/theos"
-          make package FINALPACKAGE=1 THEOS="$HOME/theos"
-          mkdir -p output
-          cp packages/*.deb output/
-          find .theos/obj -name "*.dylib" -exec cp {} output/ \;
+          export THEOS=$HOME/theos
+          git clone --recursive https://github.com $THEOS
+          
+          mkdir -p $THEOS/toolchain/linux/iphone
+          curl -sL https://github.com | tar --lzma -x -C $THEOS/toolchain/linux/iphone --strip-components=2
+          
+          mkdir -p $THEOS/sdks
+          curl -sL https://github.com -o sdks.zip
+          unzip -q sdks.zip
+          mv sdks-master/*.sdk $THEOS/sdks/
+          rm -rf sdks.zip sdks-master
 
-      - name: Upload Artifacts
+      - name: Compile Tweak
+        run: |
+          export THEOS=$HOME/theos
+          export PATH=$THEOS/toolchain/linux/iphone/bin:$PATH
+          make package FINALPACKAGE=1
+
+      - name: Prepare dylib for LiveContainer
+        run: |
+          DYLIB_PATH=$(find .theos/obj -name "*.dylib" | head -n 1)
+          cp "$DYLIB_PATH" ./Tweak.dylib
+          $HOME/theos/toolchain/linux/iphone/bin/install_name_tool -change /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate @rpath/CydiaSubstrate.framework/CydiaSubstrate ./Tweak.dylib
+          $HOME/theos/toolchain/linux/iphone/bin/ldid -r ./Tweak.dylib
+
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TikTokAccentColor-Build
-          path: output/
-          
+          name: TikTokMod-dylib
+          path: ./Tweak.dylib
