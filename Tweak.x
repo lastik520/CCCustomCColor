@@ -1,199 +1,90 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
-#import <execinfo.h>
-#include <string.h>
-#include <stdlib.h>
 
-static NSString *const kAccentColorHexKey = @"CustomTikTokAccentHex";
+// Ключи настроек
+static NSString *const kAccentColorHexKey      = @"CustomTikTokAccentHex";
+static NSString *const kPlusCustomEnabledKey   = @"CustomPlusEnabled";
+static NSString *const kPlusCenterColorKey     = @"CustomPlusCenterHex";
+static NSString *const kPlusBracketsColorKey   = @"CustomPlusBracketsHex";
+static NSString *const kPlusIconColorKey       = @"CustomPlusIconHex";
+static NSString *const kPlusGradEnabledKey     = @"CustomPlusGradEnabled";
+static NSString *const kPlusGradColor1Key      = @"CustomPlusGradColor1";
+static NSString *const kPlusGradColor2Key      = @"CustomPlusGradColor2";
+static NSString *const kPlusGradAngleKey       = @"CustomPlusGradAngle"; // 0: Горизонталь, 1: Вертикаль, 2: Диагональ
+static NSString *const kPlusGradBlurKey        = @"CustomPlusGradBlur";  // 0.0 ... 1.0
+
 static UIColor *cachedAccentColor = nil;
+static NSCache *recoloredImageCache = nil;
 
-static NSString *const kPlusEnabledKey     = @"CustomTikTokPlusEnabled";
-static NSString *const kPlusLeftHexKey     = @"CustomTikTokPlusLeftHex";
-static NSString *const kPlusRightHexKey    = @"CustomTikTokPlusRightHex";
-static NSString *const kPlusCenterHexKey   = @"CustomTikTokPlusCenterHex";
-static NSString *const kPlusGradEnabledKey = @"CustomTikTokPlusGradEnabled";
-static NSString *const kPlusGrad1HexKey    = @"CustomTikTokPlusGrad1Hex";
-static NSString *const kPlusGrad2HexKey    = @"CustomTikTokPlusGrad2Hex";
-static NSString *const kPlusBlurKey        = @"CustomTikTokPlusBlur";
+#pragma mark - Утилиты цвета и HEX
 
-static UIImage *rawOriginalPlusImage = nil;
-static BOOL gApplyingPlusImage = NO;
-static const void *kPlusSigKey = &kPlusSigKey;
-
-#pragma mark - Helpers
-
-// ВАЖНО: используем alloc/init, а не +colorWithRed:..., потому что последний
-// подменён свизлом и иначе получилась бы бесконечная рекурсия.
 static UIColor *ColorFromHex(NSString *hexString) {
     if (!hexString || hexString.length == 0) return nil;
-    unsigned rgbValue = 0;
-    NSScanner *scanner = [NSScanner scannerWithString:hexString];
-    if ([hexString hasPrefix:@"#"]) {
-        scanner.scanLocation = 1;
+    NSString *clean = [[hexString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] uppercaseString];
+    if ([clean hasPrefix:@"#"]) {
+        clean = [clean substringFromIndex:1];
     }
-    [scanner scanHexInt:&rgbValue];
-    return [[UIColor alloc] initWithRed:((rgbValue & 0xFF0000) >> 16) / 255.0
-                                  green:((rgbValue & 0xFF00) >> 8) / 255.0
-                                   blue:(rgbValue & 0xFF) / 255.0
-                                  alpha:1.0];
+    if (clean.length != 6) return nil;
+    unsigned rgbValue = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:clean];
+    if (![scanner scanHexInt:&rgbValue]) return nil;
+    return [UIColor colorWithRed:((rgbValue & 0xFF0000) >> 16) / 255.0
+                           green:((rgbValue & 0xFF00) >> 8) / 255.0
+                            blue:(rgbValue & 0xFF) / 255.0
+                           alpha:1.0];
 }
 
 static NSString *HexFromColor(UIColor *color) {
+    if (!color) return @"#FFFFFF";
     CGFloat r = 0, g = 0, b = 0, a = 0;
-    if (![color getRed:&r green:&g blue:&b alpha:&a]) return @"#33B5E5";
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+        const CGFloat *comps = CGColorGetComponents(color.CGColor);
+        size_t count = CGColorGetNumberOfComponents(color.CGColor);
+        if (count >= 3) {
+            r = comps[0]; g = comps[1]; b = comps[2];
+        } else if (count >= 1) {
+            r = g = b = comps[0];
+        }
+    }
     return [NSString stringWithFormat:@"#%02lX%02lX%02lX",
-            (unsigned long)lroundf((float)(r * 255)),
-            (unsigned long)lroundf((float)(g * 255)),
-            (unsigned long)lroundf((float)(b * 255))];
+            lroundf(MAX(0, MIN(1, r)) * 255),
+            lroundf(MAX(0, MIN(1, g)) * 255),
+            lroundf(MAX(0, MIN(1, b)) * 255)];
+}
+
+static NSString *GetSavedHex(NSString *key, NSString *fallback) {
+    NSString *val = [[NSUserDefaults standardUserDefaults] stringForKey:key];
+    if (!val || val.length < 6) {
+        [[NSUserDefaults standardUserDefaults] setObject:fallback forKey:key];
+        return fallback;
+    }
+    return val;
 }
 
 static UIColor *GetCustomAccentColor(void) {
     if (!cachedAccentColor) {
-        NSString *savedHex = [[NSUserDefaults standardUserDefaults] stringForKey:kAccentColorHexKey];
-        if (!savedHex) {
-            savedHex = @"#33B5E5";
-            [[NSUserDefaults standardUserDefaults] setObject:savedHex forKey:kAccentColorHexKey];
-        }
-        cachedAccentColor = ColorFromHex(savedHex);
+        NSString *savedHex = GetSavedHex(kAccentColorHexKey, @"#00B0FF");
+        cachedAccentColor = ColorFromHex(savedHex) ?: ColorFromHex(@"#00B0FF");
     }
     return cachedAccentColor;
 }
 
-static BOOL IsPlusCustomEnabled(void) {
-    if ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusEnabledKey] == nil) return YES;
-    return [[NSUserDefaults standardUserDefaults] boolForKey:kPlusEnabledKey];
-}
-
-static BOOL IsPlusGradientEnabled(void) {
-    if ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusGradEnabledKey] == nil) return YES;
-    return [[NSUserDefaults standardUserDefaults] boolForKey:kPlusGradEnabledKey];
-}
-
-static NSString *GetPlusHex(NSString *key, NSString *fallback) {
-    NSString *val = [[NSUserDefaults standardUserDefaults] stringForKey:key];
-    return (val && val.length > 0) ? val : fallback;
-}
-
-static CGFloat GetPlusBlur(void) {
-    if ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusBlurKey] == nil) return 0.5;
-    return [[NSUserDefaults standardUserDefaults] floatForKey:kPlusBlurKey];
-}
-
-#pragma mark - Plus button rendering
-
-// Отрисовка векторной кнопки "+"
-static UIImage *RenderCustomVectorPlusImage(CGSize targetSize) {
-    if (targetSize.width <= 0 || targetSize.height <= 0) targetSize = CGSizeMake(78, 49);
-    UIGraphicsBeginImageContextWithOptions(targetSize, NO, [UIScreen mainScreen].scale);
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-
-    CGFloat logoH = MIN(targetSize.height - 14.0, 31.0);
-    CGFloat logoW = logoH * 1.50;
-    CGFloat x0 = (targetSize.width - logoW) / 2.0;
-    CGFloat y0 = (targetSize.height - logoH) / 2.0;
-
-    UIColor *leftColor   = ColorFromHex(GetPlusHex(kPlusLeftHexKey,   @"#00F2EA"));
-    UIColor *rightColor  = ColorFromHex(GetPlusHex(kPlusRightHexKey,  @"#33B5E5"));
-    UIColor *centerColor = ColorFromHex(GetPlusHex(kPlusCenterHexKey, @"#FFFFFF"));
-    UIColor *grad1Color  = ColorFromHex(GetPlusHex(kPlusGrad1HexKey,  @"#33B5E5"));
-    UIColor *grad2Color  = ColorFromHex(GetPlusHex(kPlusGrad2HexKey,  @"#866BF2"));
-
-    CGFloat bracketShift = logoW * 0.082;
-    CGFloat cornerR = logoH * 0.34;
-
-    // 1. Левая скобка
-    UIBezierPath *leftPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0, y0, logoW - bracketShift, logoH) cornerRadius:cornerR];
-    [leftColor setFill];
-    [leftPath fill];
-
-    // 2. Правая скобка
-    UIBezierPath *rightPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(x0 + bracketShift, y0, logoW - bracketShift, logoH) cornerRadius:cornerR];
-    [rightColor setFill];
-    [rightPath fill];
-
-    // 3. Центральная капсула
-    CGRect centerRect = CGRectMake(x0 + bracketShift, y0, logoW - bracketShift * 2.0, logoH);
-    UIBezierPath *centerPath = [UIBezierPath bezierPathWithRoundedRect:centerRect cornerRadius:cornerR * 0.90];
-    [centerColor setFill];
-    [centerPath fill];
-
-    // 4. Плюсик (сплошной цвет или градиент)
-    CGFloat crossLen = logoH * 0.44;
-    CGFloat crossThick = logoH * 0.105;
-    CGFloat cx = x0 + logoW / 2.0;
-    CGFloat cy = y0 + logoH / 2.0;
-
-    UIBezierPath *plusPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(cx - crossLen / 2.0, cy - crossThick / 2.0, crossLen, crossThick) cornerRadius:crossThick * 0.35];
-    [plusPath appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(cx - crossThick / 2.0, cy - crossLen / 2.0, crossThick, crossLen) cornerRadius:crossThick * 0.35]];
-
-    CGContextSaveGState(ctx);
-    [plusPath addClip];
-
-    if (IsPlusGradientEnabled()) {
-        CGFloat blur = GetPlusBlur();
-        CGFloat halfSpread = 0.008 + blur * 0.492;
-        CGFloat locations[2] = { 0.5 - halfSpread, 0.5 + halfSpread };
-        NSArray *colors = @[ (id)grad1Color.CGColor, (id)grad2Color.CGColor ];
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locations);
-        CGContextDrawLinearGradient(ctx, gradient,
-                                    CGPointMake(cx - crossLen / 2.0, cy),
-                                    CGPointMake(cx + crossLen / 2.0, cy),
-                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    } else {
-        [grad1Color setFill];
-        [plusPath fill];
+static BOOL IsInsideCustomSheet(UIView *view) {
+    UIView *curr = view;
+    while (curr) {
+        if (curr.tag == 778899) return YES;
+        curr = curr.superview;
     }
-    CGContextRestoreGState(ctx);
-
-    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
-    UIGraphicsEndImageContext();
-    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    return NO;
 }
-
-// Подпись текущего стиля, чтобы не перерисовывать картинку на каждый layoutSubviews
-static NSString *PlusStyleSignature(CGSize size) {
-    return [NSString stringWithFormat:@"%.0fx%.0f|%d|%@|%@|%@|%@|%@|%.3f",
-            size.width, size.height,
-            IsPlusGradientEnabled(),
-            GetPlusHex(kPlusLeftHexKey,   @"#00F2EA"),
-            GetPlusHex(kPlusRightHexKey,  @"#33B5E5"),
-            GetPlusHex(kPlusCenterHexKey, @"#FFFFFF"),
-            GetPlusHex(kPlusGrad1HexKey,  @"#33B5E5"),
-            GetPlusHex(kPlusGrad2HexKey,  @"#866BF2"),
-            GetPlusBlur()];
-}
-
-static void UpdatePlusButtonAppearance(UIButton *btn) {
-    if (!btn) return;
-    BOOL enabled = IsPlusCustomEnabled();
-    NSString *sig = enabled ? PlusStyleSignature(btn.bounds.size) : @"off";
-    NSString *old = objc_getAssociatedObject(btn, kPlusSigKey);
-    if ([old isEqualToString:sig]) return;
-
-    UIImage *img = enabled ? RenderCustomVectorPlusImage(btn.bounds.size) : rawOriginalPlusImage;
-    if (!img) return;
-
-    gApplyingPlusImage = YES;
-    [btn setImage:img forState:UIControlStateNormal];
-    [btn setImage:img forState:UIControlStateHighlighted];
-    [btn setImage:img forState:UIControlStateSelected];
-    gApplyingPlusImage = NO;
-
-    objc_setAssociatedObject(btn, kPlusSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
-}
-
-#pragma mark - Brand pink detection
 
 static BOOL IsTikTokBrandPinkRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     if (a < 0.35) return NO;
-    BOOL isRedDominant = (r >= 0.78 && r <= 1.0);
-    BOOL isGreenLow    = (g >= 0.02 && g <= 0.38);
-    BOOL isBluePinkish = (b >= 0.16 && b <= 0.52);
-    BOOL isPinkRatio   = (r - g >= 0.50) && (b >= g * 0.85);
+    BOOL isRedDominant = (r >= 0.76 && r <= 1.0);
+    BOOL isGreenLow = (g >= 0.02 && g <= 0.38);
+    BOOL isBluePinkish = (b >= 0.15 && b <= 0.52);
+    BOOL isPinkRatio = (r - g >= 0.48) && (b >= g * 0.82);
     return isRedDominant && isGreenLow && isBluePinkish && isPinkRatio;
 }
 
@@ -218,51 +109,9 @@ static BOOL IsTikTokBrandPink(UIColor *color) {
     return IsTikTokBrandCGColor(color.CGColor);
 }
 
-// Защита числа огоньков (стриков) от перекрашивания
-static BOOL IsCalledFromStreakOrChatStack(void) {
-    void *callstack[12];
-    int frames = backtrace(callstack, 12);
-    char **strs = backtrace_symbols(callstack, frames);
-    BOOL isStreak = NO;
-    if (strs) {
-        for (int i = 2; i < frames; i++) {
-            if (strstr(strs[i], "Streak") ||
-                strstr(strs[i], "Flame") ||
-                strstr(strs[i], "Spark") ||
-                strstr(strs[i], "Consecutive") ||
-                strstr(strs[i], "AWEIM")) {
-                isStreak = YES;
-                break;
-            }
-        }
-        free(strs);
-    }
-    return isStreak;
-}
-
 static BOOL IsStreakCountView(UIView *view) {
-    if (!view) return NO;
-    if ([view isKindOfClass:[UILabel class]]) {
-        NSString *txt = ((UILabel *)view).text;
-        if (txt && txt.length > 0 && txt.length <= 4) {
-            NSCharacterSet *nonDigits = [[NSCharacterSet decimalDigitCharacterSet] invertedSet];
-            if ([txt rangeOfCharacterFromSet:nonDigits].location == NSNotFound) {
-                UIView *parent = view.superview;
-                for (int d = 0; d < 6 && parent != nil; d++) {
-                    NSString *pName = NSStringFromClass([parent class]);
-                    if ([pName containsString:@"IM"] ||
-                        [pName containsString:@"Chat"] ||
-                        [pName containsString:@"Inbox"] ||
-                        [pName containsString:@"Cell"]) {
-                        return YES;
-                    }
-                    parent = parent.superview;
-                }
-            }
-        }
-    }
     UIView *curr = view;
-    for (int depth = 0; depth < 8 && curr != nil; depth++) {
+    for (int depth = 0; depth < 7 && curr != nil; depth++) {
         NSString *clsName = NSStringFromClass([curr class]);
         if ([clsName containsString:@"Streak"] ||
             [clsName containsString:@"Flame"] ||
@@ -276,10 +125,9 @@ static BOOL IsStreakCountView(UIView *view) {
     return NO;
 }
 
-// Точечная перекраска сердечек лайков и значка "Нравится автору"
 static BOOL IsLikelyLikeHeartView(UIView *view) {
     UIView *curr = view;
-    for (int depth = 0; depth < 6 && curr != nil; depth++) {
+    for (int depth = 0; depth < 7 && curr != nil; depth++) {
         NSString *clsName = NSStringFromClass([curr class]);
         if ([clsName containsString:@"Digg"] ||
             [clsName containsString:@"Like"] ||
@@ -294,12 +142,20 @@ static BOOL IsLikelyLikeHeartView(UIView *view) {
 }
 
 static UIImage *RecolorLikeHeartOnly(UIImage *image) {
-    if (!image || image.size.width < 8 || image.size.height < 8 ||
-        image.size.width > 64 || image.size.height > 64) {
+    if (!image || image.size.width < 6 || image.size.height < 6 || image.size.width > 64 || image.size.height > 64) {
         return image;
     }
     CGImageRef cgImg = image.CGImage;
     if (!cgImg) return image;
+
+    if (!recoloredImageCache) {
+        recoloredImageCache = [[NSCache alloc] init];
+        recoloredImageCache.countLimit = 80;
+    }
+
+    NSString *cacheKey = [NSString stringWithFormat:@"%p_%@", cgImg, HexFromColor(GetCustomAccentColor())];
+    UIImage *cachedImg = [recoloredImageCache objectForKey:cacheKey];
+    if (cachedImg) return cachedImg;
 
     size_t width = CGImageGetWidth(cgImg);
     size_t height = CGImageGetHeight(cgImg);
@@ -311,14 +167,17 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
         CGColorSpaceRelease(colorSpace);
         return image;
     }
+
     CGContextRef context = CGBitmapContextCreate(rawData, width, height, 8, width * 4, colorSpace,
                                                  kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(colorSpace);
     if (!context) {
         free(rawData);
-        CGColorSpaceRelease(colorSpace);
         return image;
     }
+
     CGContextDrawImage(context, CGRectMake(0, 0, width, height), cgImg);
+    CGContextRelease(context);
 
     NSUInteger brandPinkPixels = 0;
     NSUInteger otherColoredPixels = 0;
@@ -333,58 +192,212 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
             CGFloat r = (rawData[idx] / 255.0) / a;
             CGFloat g = (rawData[idx + 1] / 255.0) / a;
             CGFloat b = (rawData[idx + 2] / 255.0) / a;
+
             if (IsTikTokBrandPinkRGBA(r, g, b, a)) {
                 brandPinkPixels++;
             } else {
                 CGFloat maxC = MAX(r, MAX(g, b));
                 CGFloat minC = MIN(r, MIN(g, b));
-                if ((maxC - minC) > 0.24) {
+                if ((maxC - minC) > 0.22) {
                     otherColoredPixels++;
                 }
             }
         }
     }
+    free(rawData);
 
     if (visiblePixels > 0 &&
-        ((double)brandPinkPixels / (double)visiblePixels) >= 0.18 &&
+        ((double)brandPinkPixels / (double)visiblePixels) >= 0.40 &&
         otherColoredPixels <= (visiblePixels * 0.04)) {
-
-        CGFloat tr = 0, tg = 0, tb = 0, ta = 1;
-        [GetCustomAccentColor() getRed:&tr green:&tg blue:&tb alpha:&ta];
-
-        for (size_t i = 0; i < totalPixels; i++) {
-            size_t idx = i * 4;
-            CGFloat a = rawData[idx + 3] / 255.0;
-            if (a > 0.05) {
-                CGFloat r = (rawData[idx] / 255.0) / a;
-                CGFloat g = (rawData[idx + 1] / 255.0) / a;
-                if (r > g + 0.25 && r > 0.35) {
-                    rawData[idx]     = (unsigned char)lroundf((float)(tr * a * 255.0));
-                    rawData[idx + 1] = (unsigned char)lroundf((float)(tg * a * 255.0));
-                    rawData[idx + 2] = (unsigned char)lroundf((float)(tb * a * 255.0));
-                }
-            }
+        UIColor *targetColor = GetCustomAccentColor();
+        UIGraphicsBeginImageContextWithOptions(image.size, NO, image.scale);
+        CGRect rect = CGRectMake(0, 0, image.size.width, image.size.height);
+        [targetColor setFill];
+        UIRectFill(rect);
+        [image drawInRect:rect blendMode:kCGBlendModeDestinationIn alpha:1.0];
+        UIImage *tinted = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (tinted) {
+            [recoloredImageCache setObject:tinted forKey:cacheKey];
+            return tinted;
         }
-
-        CGImageRef newCgImg = CGBitmapContextCreateImage(context);
-        CGContextRelease(context);
-        CGColorSpaceRelease(colorSpace);
-        free(rawData);
-        if (newCgImg) {
-            UIImage *tinted = [UIImage imageWithCGImage:newCgImg scale:image.scale orientation:image.imageOrientation];
-            CGImageRelease(newCgImg);
-            return [tinted imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-        }
-        return image;
     }
 
-    CGContextRelease(context);
-    CGColorSpaceRelease(colorSpace);
-    free(rawData);
     return image;
 }
 
-#pragma mark - Hierarchy refresh
+#pragma mark - Кастомная векторная кнопка Плюс
+
+@interface CustomTikTokPlusOverlay : UIView
+@property (nonatomic, strong) UIView *leftBracketView;
+@property (nonatomic, strong) UIView *rightBracketView;
+@property (nonatomic, strong) UIView *centerCapsuleView;
+@property (nonatomic, strong) CAGradientLayer *centerGradientLayer;
+@property (nonatomic, strong) CAShapeLayer *plusShapeLayer;
+- (void)applyCurrentStyling;
+@end
+
+@implementation CustomTikTokPlusOverlay
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.userInteractionEnabled = NO;
+        self.backgroundColor = [UIColor clearColor];
+
+        self.leftBracketView = [[UIView alloc] init];
+        self.rightBracketView = [[UIView alloc] init];
+        self.centerCapsuleView = [[UIView alloc] init];
+        self.centerCapsuleView.clipsToBounds = YES;
+
+        self.centerGradientLayer = [CAGradientLayer layer];
+        [self.centerCapsuleView.layer insertSublayer:self.centerGradientLayer atIndex:0];
+
+        self.plusShapeLayer = [CAShapeLayer layer];
+        [self.centerCapsuleView.layer addSublayer:self.plusShapeLayer];
+
+        [self addSubview:self.leftBracketView];
+        [self addSubview:self.rightBracketView];
+        [self addSubview:self.centerCapsuleView];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    if (w <= 0 || h <= 0) return;
+
+    CGFloat btnW = MIN(w, 44.0);
+    CGFloat btnH = MIN(h, 28.5);
+    CGFloat startX = (w - btnW) / 2.0;
+    CGFloat startY = (h - btnH) / 2.0;
+
+    CGFloat bracketWidth = btnW * 0.16;
+    CGFloat centerW = btnW - bracketWidth * 1.15;
+    CGFloat cornerRadius = btnH * 0.28;
+
+    self.leftBracketView.frame = CGRectMake(startX, startY, cornerRadius * 2.1, btnH);
+    self.leftBracketView.layer.cornerRadius = cornerRadius;
+    self.leftBracketView.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner;
+
+    self.rightBracketView.frame = CGRectMake(startX + btnW - cornerRadius * 2.1, startY, cornerRadius * 2.1, btnH);
+    self.rightBracketView.layer.cornerRadius = cornerRadius;
+    self.rightBracketView.layer.maskedCorners = kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner;
+
+    CGFloat centerX = startX + (btnW - centerW) / 2.0;
+    self.centerCapsuleView.frame = CGRectMake(centerX, startY, centerW, btnH);
+    self.centerCapsuleView.layer.cornerRadius = cornerRadius * 0.92;
+    self.centerGradientLayer.frame = self.centerCapsuleView.bounds;
+
+    CGFloat plusArm = MIN(centerW, btnH) * 0.42;
+    CGFloat plusThick = MAX(2.1, btnH * 0.082);
+    CGFloat cx = centerW / 2.0;
+    CGFloat cy = btnH / 2.0;
+
+    UIBezierPath *hBar = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(cx - plusArm / 2.0, cy - plusThick / 2.0, plusArm, plusThick)
+                                                     cornerRadius:plusThick / 2.0];
+    UIBezierPath *vBar = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(cx - plusThick / 2.0, cy - plusArm / 2.0, plusThick, plusArm)
+                                                     cornerRadius:plusThick / 2.0];
+    [hBar appendPath:vBar];
+    self.plusShapeLayer.path = hBar.CGPath;
+
+    [self applyCurrentStyling];
+}
+
+- (void)applyCurrentStyling {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL enabled = ([ud objectForKey:kPlusCustomEnabledKey] == nil) ? YES : [ud boolForKey:kPlusCustomEnabledKey];
+    self.hidden = !enabled;
+    if (!enabled) return;
+
+    UIColor *centerColor   = ColorFromHex(GetSavedHex(kPlusCenterColorKey, @"#FFFFFF")) ?: [UIColor whiteColor];
+    UIColor *bracketsColor = ColorFromHex(GetSavedHex(kPlusBracketsColorKey, @"#00B0FF")) ?: ColorFromHex(@"#00B0FF");
+    UIColor *iconColor     = ColorFromHex(GetSavedHex(kPlusIconColorKey, @"#161823")) ?: [UIColor blackColor];
+
+    self.leftBracketView.backgroundColor = bracketsColor;
+    self.rightBracketView.backgroundColor = bracketsColor;
+    self.plusShapeLayer.fillColor = iconColor.CGColor;
+
+    BOOL gradEnabled = [ud boolForKey:kPlusGradEnabledKey];
+    if (gradEnabled) {
+        UIColor *c1 = ColorFromHex(GetSavedHex(kPlusGradColor1Key, @"#25F4EE")) ?: [UIColor cyanColor];
+        UIColor *c2 = ColorFromHex(GetSavedHex(kPlusGradColor2Key, @"#FE2C55")) ?: [UIColor systemPinkColor];
+        NSInteger angle = [ud integerForKey:kPlusGradAngleKey];
+        CGFloat blur = ([ud objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [ud floatForKey:kPlusGradBlurKey];
+
+        self.centerCapsuleView.backgroundColor = c1;
+        self.centerGradientLayer.hidden = NO;
+        self.centerGradientLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor];
+
+        CGFloat halfSpread = 0.06 + (blur * 0.44);
+        self.centerGradientLayer.locations = @[@(0.5 - halfSpread), @(0.5 + halfSpread)];
+
+        if (angle == 0) {
+            self.centerGradientLayer.startPoint = CGPointMake(0.0, 0.5);
+            self.centerGradientLayer.endPoint   = CGPointMake(1.0, 0.5);
+        } else if (angle == 1) {
+            self.centerGradientLayer.startPoint = CGPointMake(0.5, 0.0);
+            self.centerGradientLayer.endPoint   = CGPointMake(0.5, 1.0);
+        } else {
+            self.centerGradientLayer.startPoint = CGPointMake(0.0, 0.0);
+            self.centerGradientLayer.endPoint   = CGPointMake(1.0, 1.0);
+        }
+    } else {
+        self.centerGradientLayer.hidden = YES;
+        self.centerCapsuleView.backgroundColor = centerColor;
+    }
+}
+
+@end
+
+static BOOL IsTikTokPlusButton(UIView *view) {
+    if (!view || IsInsideCustomSheet(view)) return NO;
+    NSString *clsName = NSStringFromClass([view class]);
+    if ([clsName containsString:@"TabBarPlusButton"] ||
+        [clsName containsString:@"FeedTabBarPlus"] ||
+        [clsName isEqualToString:@"AWETabBarPlusButton"]) {
+        return YES;
+    }
+    return NO;
+}
+
+static void SetupCustomPlusOnButton(UIView *btnView) {
+    if (!btnView) return;
+    CustomTikTokPlusOverlay *overlay = (CustomTikTokPlusOverlay *)[btnView viewWithTag:889911];
+    BOOL enabled = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusCustomEnabledKey] == nil)
+                   ? YES
+                   : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
+
+    for (UIView *sub in btnView.subviews) {
+        if (sub.tag != 889911) {
+            sub.alpha = enabled ? 0.0 : 1.0;
+        }
+    }
+    if ([btnView isKindOfClass:[UIButton class]]) {
+        UIButton *b = (UIButton *)btnView;
+        b.imageView.alpha = enabled ? 0.0 : 1.0;
+    }
+
+    if (!overlay) {
+        overlay = [[CustomTikTokPlusOverlay alloc] initWithFrame:btnView.bounds];
+        overlay.tag = 889911;
+        overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [btnView addSubview:overlay];
+    }
+    overlay.frame = btnView.bounds;
+    [overlay applyCurrentStyling];
+
+    if ([btnView isKindOfClass:[UIControl class]] && !objc_getAssociatedObject(btnView, "PlusAnimAttached")) {
+        UIControl *ctrl = (UIControl *)btnView;
+        [ctrl addTarget:ctrl action:@selector(cc_plusTouchDown) forControlEvents:UIControlEventTouchDown];
+        [ctrl addTarget:ctrl action:@selector(cc_plusTouchUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+        objc_setAssociatedObject(btnView, "PlusAnimAttached", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+#pragma mark - Обновление всей иерархии окон
 
 static void RefreshLayerHierarchy(CALayer *layer) {
     if (!layer) return;
@@ -414,11 +427,10 @@ static void RefreshLayerHierarchy(CALayer *layer) {
 }
 
 static void RefreshViewHierarchy(UIView *view) {
-    if (!view || view.tag == 778899 || IsStreakCountView(view)) return;
+    if (!view || IsInsideCustomSheet(view) || IsStreakCountView(view)) return;
 
-    if ([NSStringFromClass([view class]) isEqualToString:@"AWETabBarPlusButton"] &&
-        [view isKindOfClass:[UIButton class]]) {
-        UpdatePlusButtonAppearance((UIButton *)view);
+    if (IsTikTokPlusButton(view)) {
+        SetupCustomPlusOnButton(view);
         return;
     }
 
@@ -476,36 +488,38 @@ static void RefreshViewHierarchy(UIView *view) {
             sw.onTintColor = GetCustomAccentColor();
         }
     }
-
     RefreshLayerHierarchy(view.layer);
-
     NSArray *subviews = [view.subviews copy];
     for (UIView *subview in subviews) {
         RefreshViewHierarchy(subview);
     }
 }
 
-#pragma mark - Settings sheet
+#pragma mark - Единое меню настроек
+
+typedef NS_ENUM(NSInteger, ColorTargetType) {
+    ColorTargetAccent = 0,
+    ColorTargetPlusCenter,
+    ColorTargetPlusBrackets,
+    ColorTargetPlusIcon,
+    ColorTargetGrad1,
+    ColorTargetGrad2
+};
 
 @interface AccentColorSheetViewController : UIViewController <UIColorPickerViewControllerDelegate>
-@property (nonatomic, strong) UILabel *hexLabel;
-@property (nonatomic, strong) UIButton *customPaletteBtn;
-@property (nonatomic, strong) UIView *previewSubscribeBtn;
-@property (nonatomic, strong) UIImageView *previewHeartView;
-@property (nonatomic, strong) NSMutableArray<UIButton *> *presetButtons;
-@property (nonatomic, strong) NSArray<NSString *> *presetHexes;
-@property (nonatomic, strong) UISwitch *plusToggleSwitch;
-@property (nonatomic, strong) UISwitch *plusGradToggleSwitch;
-@property (nonatomic, strong) UIImageView *plusPreviewImageView;
-@property (nonatomic, strong) UIView *plusLeftDot;
-@property (nonatomic, strong) UIView *plusRightDot;
-@property (nonatomic, strong) UIView *plusCenterDot;
-@property (nonatomic, strong) UIView *plusGrad1Dot;
-@property (nonatomic, strong) UIView *plusGrad2Dot;
-@property (nonatomic, strong) UISlider *plusBlurSlider;
-@property (nonatomic, strong) UILabel *plusBlurValueLabel;
-@property (nonatomic, assign) NSInteger activePickerTarget;
-@property (nonatomic, copy) void (^onColorChanged)(void);
+@property (nonatomic, strong) UIScrollView *mainScroll;
+@property (nonatomic, assign) ColorTargetType activeColorTarget;
+
+@property (nonatomic, strong) CustomTikTokPlusOverlay *livePlusPreview;
+@property (nonatomic, strong) UISwitch *plusEnableSwitch;
+@property (nonatomic, strong) UISwitch *gradEnableSwitch;
+@property (nonatomic, strong) UISegmentedControl *angleSegment;
+@property (nonatomic, strong) UISlider *blurSlider;
+@property (nonatomic, strong) UILabel *blurValueLabel;
+
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, UILabel *> *rowHexLabels;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, UIView *> *rowColorDots;
+@property (nonatomic, copy) void (^onSettingsChanged)(void);
 @end
 
 @implementation AccentColorSheetViewController
@@ -513,347 +527,388 @@ static void RefreshViewHierarchy(UIView *view) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.tag = 778899;
-    self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.10 alpha:1.0];
+    self.view.backgroundColor = [UIColor blackColor];
+    self.rowHexLabels = [NSMutableDictionary dictionary];
+    self.rowColorDots = [NSMutableDictionary dictionary];
 
-    self.presetHexes = @[
-        @"#33B5E5", @"#00D5FF", @"#866BF2", @"#E98BFF", @"#00C407", @"#00E676", @"#FE2C55"
-    ];
-    self.presetButtons = [NSMutableArray array];
-
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
-    scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view addSubview:scroll];
-
-    CGFloat pad = 20.0;
     CGFloat width = self.view.bounds.size.width;
     if (width <= 0) width = [UIScreen mainScreen].bounds.size.width;
+    CGFloat pad = 16.0;
 
-    UIView *grabber = [[UIView alloc] initWithFrame:CGRectMake((width - 40) / 2.0, 10, 40, 5)];
-    grabber.backgroundColor = [UIColor colorWithWhite:0.35 alpha:1.0];
-    grabber.layer.cornerRadius = 2.5;
-    [scroll addSubview:grabber];
+    UIView *grabber = [[UIView alloc] initWithFrame:CGRectMake((width - 36) / 2.0, 10, 36, 4)];
+    grabber.backgroundColor = [UIColor colorWithWhite:0.30 alpha:1.0];
+    grabber.layer.cornerRadius = 2.0;
+    [self.view addSubview:grabber];
 
-    UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(pad, 28, width - pad * 2 - 100, 26)];
-    titleLabel.text = @"Акцентный цвет";
-    titleLabel.textColor = [UIColor whiteColor];
-    titleLabel.font = [UIFont boldSystemFontOfSize:20];
-    [scroll addSubview:titleLabel];
+    self.mainScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 22, width, self.view.bounds.size.height - 22)];
+    self.mainScroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.mainScroll.showsVerticalScrollIndicator = YES;
+    [self.view addSubview:self.mainScroll];
 
-    self.hexLabel = [[UILabel alloc] initWithFrame:CGRectMake(width - pad - 100, 28, 100, 26)];
-    self.hexLabel.text = HexFromColor(GetCustomAccentColor());
-    self.hexLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
-    self.hexLabel.font = [UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
-    self.hexLabel.textAlignment = NSTextAlignmentRight;
-    [scroll addSubview:self.hexLabel];
-
-    UIScrollView *swatchesScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 66, width, 64)];
-    swatchesScroll.showsHorizontalScrollIndicator = NO;
-    swatchesScroll.contentInset = UIEdgeInsetsMake(0, pad, 0, pad);
-    [scroll addSubview:swatchesScroll];
-
-    CGFloat itemSize = 52.0;
-    CGFloat spacing = 14.0;
-    CGFloat curX = 0;
-
-    self.customPaletteBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.customPaletteBtn.frame = CGRectMake(curX, 6, itemSize, itemSize);
-    self.customPaletteBtn.backgroundColor = GetCustomAccentColor();
-    self.customPaletteBtn.layer.cornerRadius = 15.0;
-    self.customPaletteBtn.tintColor = [UIColor whiteColor];
-    self.customPaletteBtn.tag = 0;
-    if (@available(iOS 13.0, *)) {
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
-        [self.customPaletteBtn setImage:[UIImage systemImageNamed:@"paintpalette" withConfiguration:cfg] forState:UIControlStateNormal];
-    }
-    [self.customPaletteBtn addTarget:self action:@selector(openPickerForButton:) forControlEvents:UIControlEventTouchUpInside];
-    [swatchesScroll addSubview:self.customPaletteBtn];
-
-    curX += itemSize + spacing;
-
-    for (NSInteger i = 0; i < (NSInteger)self.presetHexes.count; i++) {
-        NSString *hex = self.presetHexes[i];
-        UIButton *circle = [UIButton buttonWithType:UIButtonTypeCustom];
-        circle.frame = CGRectMake(curX, 6, itemSize, itemSize);
-        circle.backgroundColor = ColorFromHex(hex);
-        circle.layer.cornerRadius = itemSize / 2.0;
-        circle.tag = i;
-        [circle addTarget:self action:@selector(selectPresetColor:) forControlEvents:UIControlEventTouchUpInside];
-        [swatchesScroll addSubview:circle];
-        [self.presetButtons addObject:circle];
-        curX += itemSize + spacing;
-    }
-    swatchesScroll.contentSize = CGSizeMake(curX - spacing, 64);
-
-    // Карточка предпросмотра акцента
-    UIView *previewCard = [[UIView alloc] initWithFrame:CGRectMake(pad, 142, width - pad * 2, 78)];
-    previewCard.backgroundColor = [UIColor colorWithRed:0.14 green:0.14 blue:0.16 alpha:1.0];
-    previewCard.layer.cornerRadius = 16.0;
-    [scroll addSubview:previewCard];
-
-    UILabel *previewHint = [[UILabel alloc] initWithFrame:CGRectMake(16, 8, 200, 16)];
-    previewHint.text = @"Предпросмотр акцента";
-    previewHint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
-    previewHint.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-    [previewCard addSubview:previewHint];
-
-    self.previewSubscribeBtn = [[UIView alloc] initWithFrame:CGRectMake(16, 32, 134, 34)];
-    self.previewSubscribeBtn.backgroundColor = GetCustomAccentColor();
-    self.previewSubscribeBtn.layer.cornerRadius = 8.0;
-    [previewCard addSubview:self.previewSubscribeBtn];
-
-    UILabel *subText = [[UILabel alloc] initWithFrame:self.previewSubscribeBtn.bounds];
-    subText.text = @"Подписаться";
-    subText.textColor = [UIColor whiteColor];
-    subText.font = [UIFont boldSystemFontOfSize:14];
-    subText.textAlignment = NSTextAlignmentCenter;
-    [self.previewSubscribeBtn addSubview:subText];
-
-    self.previewHeartView = [[UIImageView alloc] initWithFrame:CGRectMake(previewCard.bounds.size.width - 52, 30, 36, 36)];
-    self.previewHeartView.contentMode = UIViewContentModeScaleAspectFit;
-    self.previewHeartView.tintColor = GetCustomAccentColor();
-    if (@available(iOS 13.0, *)) {
-        UIImageSymbolConfiguration *heartCfg = [UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightBold];
-        self.previewHeartView.image = [UIImage systemImageNamed:@"heart.fill" withConfiguration:heartCfg];
-    }
-    [previewCard addSubview:self.previewHeartView];
-
-    // Заголовок секции кнопки "+"
-    UILabel *plusSectionTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, 238, width - pad * 2, 26)];
-    plusSectionTitle.text = @"Кнопка «+»";
-    plusSectionTitle.textColor = [UIColor whiteColor];
-    plusSectionTitle.font = [UIFont boldSystemFontOfSize:20];
-    [scroll addSubview:plusSectionTitle];
-
-    // Вертикальная карточка настроек кнопки "+"
+    CGFloat y = 10.0;
     CGFloat cardW = width - pad * 2;
-    CGFloat plusCardY = 274.0;
-    CGFloat rowH = 50.0;
-    CGFloat curY = 0;
 
-    UIView *plusCard = [[UIView alloc] initWithFrame:CGRectMake(pad, plusCardY, cardW, 520)];
-    plusCard.backgroundColor = [UIColor colorWithRed:0.14 green:0.14 blue:0.16 alpha:1.0];
-    plusCard.layer.cornerRadius = 16.0;
-    [scroll addSubview:plusCard];
+    UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 32)];
+    header.text = @"Appearance";
+    header.textColor = [UIColor whiteColor];
+    header.font = [UIFont boldSystemFontOfSize:26];
+    [self.mainScroll addSubview:header];
+    y += 42.0;
 
-    // Превью кнопки "+"
-    UIView *plusPreviewBox = [[UIView alloc] initWithFrame:CGRectMake(16, 14, cardW - 32, 64)];
-    plusPreviewBox.backgroundColor = [UIColor blackColor];
-    plusPreviewBox.layer.cornerRadius = 12.0;
-    [plusCard addSubview:plusPreviewBox];
+    // КАРТОЧКА 1: АКЦЕНТНЫЙ ЦВЕТ
+    UIView *accentCard = [self createCardAtY:y width:cardW height:78];
+    [self.mainScroll addSubview:accentCard];
 
-    self.plusPreviewImageView = [[UIImageView alloc] initWithFrame:CGRectMake((plusPreviewBox.bounds.size.width - 78) / 2.0, (64 - 49) / 2.0, 78, 49)];
-    self.plusPreviewImageView.contentMode = UIViewContentModeCenter;
-    [plusPreviewBox addSubview:self.plusPreviewImageView];
+    [self addColorRowToCard:accentCard
+                        atY:10
+                      title:@"Accent color"
+                   subtitle:@"Лайки, мини-лайк автора и кнопки"
+                     target:ColorTargetAccent];
+    y += 92.0;
 
-    curY = 88.0;
+    // СЕКЦИЯ: КНОПКА ПЛЮС
+    UILabel *plusSectionTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad + 4, y, cardW, 22)];
+    plusSectionTitle.text = @"Кнопка Плюс (+) и Градиент";
+    plusSectionTitle.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    plusSectionTitle.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [self.mainScroll addSubview:plusSectionTitle];
+    y += 28.0;
 
-    self.plusToggleSwitch = [self addSwitchRowToCard:plusCard y:curY width:cardW title:@"Заменить кнопку «+»" isOn:IsPlusCustomEnabled() action:@selector(togglePlusChanged:)];
-    curY += rowH;
+    // Карточка с живым предпросмотром
+    UIView *previewCard = [self createCardAtY:y width:cardW height:112];
+    [self.mainScroll addSubview:previewCard];
 
-    self.plusLeftDot = [self addColorRowToCard:plusCard y:curY width:cardW title:@"Левая скобка" tag:1];
-    curY += rowH;
+    UILabel *prevTitle = [[UILabel alloc] initWithFrame:CGRectMake(16, 12, cardW - 32, 18)];
+    prevTitle.text = @"Живой предпросмотр (нажми на кнопку для теста)";
+    prevTitle.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    prevTitle.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    [previewCard addSubview:prevTitle];
 
-    self.plusRightDot = [self addColorRowToCard:plusCard y:curY width:cardW title:@"Правая скобка" tag:2];
-    curY += rowH;
+    UIView *tabBarMock = [[UIView alloc] initWithFrame:CGRectMake((cardW - 140) / 2.0, 40, 140, 56)];
+    tabBarMock.backgroundColor = [UIColor blackColor];
+    tabBarMock.layer.cornerRadius = 14.0;
+    tabBarMock.layer.borderWidth = 1.0;
+    tabBarMock.layer.borderColor = [UIColor colorWithWhite:0.18 alpha:1.0].CGColor;
+    [previewCard addSubview:tabBarMock];
 
-    self.plusCenterDot = [self addColorRowToCard:plusCard y:curY width:cardW title:@"Центр кнопки" tag:3];
-    curY += rowH;
+    UIButton *previewTapBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    previewTapBtn.frame = CGRectMake((140 - 46) / 2.0, (56 - 30) / 2.0, 46, 30);
+    [previewTapBtn addTarget:self action:@selector(animatePreviewPressDown:) forControlEvents:UIControlEventTouchDown];
+    [previewTapBtn addTarget:self action:@selector(animatePreviewPressUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [tabBarMock addSubview:previewTapBtn];
 
-    self.plusGradToggleSwitch = [self addSwitchRowToCard:plusCard y:curY width:cardW title:@"Градиент на плюсике" isOn:IsPlusGradientEnabled() action:@selector(togglePlusGradChanged:)];
-    curY += rowH;
+    self.livePlusPreview = [[CustomTikTokPlusOverlay alloc] initWithFrame:previewTapBtn.bounds];
+    [previewTapBtn addSubview:self.livePlusPreview];
 
-    self.plusGrad1Dot = [self addColorRowToCard:plusCard y:curY width:cardW title:@"Цвет плюсика (основной / 1)" tag:4];
-    curY += rowH;
+    y += 124.0;
 
-    self.plusGrad2Dot = [self addColorRowToCard:plusCard y:curY width:cardW title:@"Цвет плюсика (второй для градиента)" tag:5];
-    curY += rowH;
+    // Карточка вертикального списка настроек кнопки Плюс
+    UIView *plusCard = [self createCardAtY:y width:cardW height:520];
+    [self.mainScroll addSubview:plusCard];
 
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(16, curY, cardW - 32, 0.5)];
-    sep.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1.0];
-    [plusCard addSubview:sep];
+    CGFloat cy = 12.0;
 
-    UILabel *blurTitle = [[UILabel alloc] initWithFrame:CGRectMake(16, curY + 10, cardW - 90, 20)];
-    blurTitle.text = @"Размытие стыка градиента";
+    BOOL plusOn = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusCustomEnabledKey] == nil) ? YES : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
+    self.plusEnableSwitch = [self addSwitchRowToCard:plusCard atY:cy title:@"Кастомная кнопка Плюс" isOn:plusOn action:@selector(togglePlusEnabled:)];
+    cy += 50.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 8.0;
+
+    [self addColorRowToCard:plusCard atY:cy title:@"Центральный фон" subtitle:@"Заливка середины кнопки" target:ColorTargetPlusCenter];
+    cy += 64.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 6.0;
+
+    [self addColorRowToCard:plusCard atY:cy title:@"Боковые скобки" subtitle:@"Левая и правая дуги по краям" target:ColorTargetPlusBrackets];
+    cy += 64.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 6.0;
+
+    [self addColorRowToCard:plusCard atY:cy title:@"Значок плюса (+)" subtitle:@"Цвет самого крестика по центру" target:ColorTargetPlusIcon];
+    cy += 64.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 8.0;
+
+    BOOL gradOn = [[NSUserDefaults standardUserDefaults] boolForKey:kPlusGradEnabledKey];
+    self.gradEnableSwitch = [self addSwitchRowToCard:plusCard atY:cy title:@"Градиент фона" isOn:gradOn action:@selector(toggleGradEnabled:)];
+    cy += 50.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 6.0;
+
+    [self addColorRowToCard:plusCard atY:cy title:@"Градиент: Цвет 1" subtitle:@"Начальный цвет перехода" target:ColorTargetGrad1];
+    cy += 64.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 6.0;
+
+    [self addColorRowToCard:plusCard atY:cy title:@"Градиент: Цвет 2" subtitle:@"Конечный цвет перехода" target:ColorTargetGrad2];
+    cy += 68.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 12.0;
+
+    UILabel *angleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, cy, cardW - 32, 20)];
+    angleLbl.text = @"Направление градиента";
+    angleLbl.textColor = [UIColor whiteColor];
+    angleLbl.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [plusCard addSubview:angleLbl];
+    cy += 26.0;
+
+    self.angleSegment = [[UISegmentedControl alloc] initWithItems:@[@"Горизонталь", @"Вертикаль", @"Диагональ"]];
+    self.angleSegment.frame = CGRectMake(16, cy, cardW - 32, 32);
+    self.angleSegment.selectedSegmentIndex = [[NSUserDefaults standardUserDefaults] integerForKey:kPlusGradAngleKey];
+    if (@available(iOS 13.0, *)) {
+        self.angleSegment.selectedSegmentTintColor = ColorFromHex(@"#00B0FF");
+    }
+    [self.angleSegment setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor whiteColor]} forState:UIControlStateNormal];
+    [self.angleSegment addTarget:self action:@selector(angleChanged:) forControlEvents:UIControlEventValueChanged];
+    [plusCard addSubview:self.angleSegment];
+    cy += 44.0;
+
+    CGFloat savedBlur = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [[NSUserDefaults standardUserDefaults] floatForKey:kPlusGradBlurKey];
+
+    UILabel *blurTitle = [[UILabel alloc] initWithFrame:CGRectMake(16, cy, cardW - 90, 20)];
+    blurTitle.text = @"Размытие стыка цветов";
     blurTitle.textColor = [UIColor whiteColor];
-    blurTitle.font = [UIFont systemFontOfSize:15];
+    blurTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [plusCard addSubview:blurTitle];
 
-    self.plusBlurValueLabel = [[UILabel alloc] initWithFrame:CGRectMake(cardW - 66, curY + 10, 50, 20)];
-    self.plusBlurValueLabel.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
-    self.plusBlurValueLabel.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightSemibold];
-    self.plusBlurValueLabel.textAlignment = NSTextAlignmentRight;
-    [plusCard addSubview:self.plusBlurValueLabel];
+    self.blurValueLabel = [[UILabel alloc] initWithFrame:CGRectMake(cardW - 76, cy, 60, 20)];
+    self.blurValueLabel.text = [NSString stringWithFormat:@"%ld%%", lroundf(savedBlur * 100)];
+    self.blurValueLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+    self.blurValueLabel.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightMedium];
+    self.blurValueLabel.textAlignment = NSTextAlignmentRight;
+    [plusCard addSubview:self.blurValueLabel];
+    cy += 24.0;
 
-    self.plusBlurSlider = [[UISlider alloc] initWithFrame:CGRectMake(16, curY + 36, cardW - 32, 30)];
-    self.plusBlurSlider.minimumValue = 0.0;
-    self.plusBlurSlider.maximumValue = 1.0;
-    self.plusBlurSlider.value = GetPlusBlur();
-    [self.plusBlurSlider addTarget:self action:@selector(blurSliderChanged:) forControlEvents:UIControlEventValueChanged];
-    [plusCard addSubview:self.plusBlurSlider];
+    self.blurSlider = [[UISlider alloc] initWithFrame:CGRectMake(16, cy, cardW - 32, 30)];
+    self.blurSlider.minimumValue = 0.0;
+    self.blurSlider.maximumValue = 1.0;
+    self.blurSlider.value = savedBlur;
+    self.blurSlider.minimumTrackTintColor = ColorFromHex(@"#00B0FF");
+    [self.blurSlider addTarget:self action:@selector(blurChanged:) forControlEvents:UIControlEventValueChanged];
+    [plusCard addSubview:self.blurSlider];
+    cy += 40.0;
 
-    curY += 76.0;
-    plusCard.frame = CGRectMake(pad, plusCardY, cardW, curY);
-    scroll.contentSize = CGSizeMake(width, plusCardY + curY + 34);
+    CGRect pFrame = plusCard.frame;
+    pFrame.size.height = cy + 6.0;
+    plusCard.frame = pFrame;
 
-    [self updateSelectionIndicators];
+    self.mainScroll.contentSize = CGSizeMake(width, CGRectGetMaxY(plusCard.frame) + 40.0);
+    [self refreshAllUIValues];
 }
 
-- (UISwitch *)addSwitchRowToCard:(UIView *)card y:(CGFloat)y width:(CGFloat)w title:(NSString *)title isOn:(BOOL)isOn action:(SEL)action {
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(16, y, w - 32, 0.5)];
-    sep.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1.0];
-    [card addSubview:sep];
+#pragma mark - Построители элементов вертикального списка
 
-    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(16, y + 13, w - 85, 24)];
+- (UIView *)createCardAtY:(CGFloat)y width:(CGFloat)w height:(CGFloat)h {
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(16.0, y, w, h)];
+    card.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.10 alpha:1.0];
+    card.layer.cornerRadius = 16.0;
+    return card;
+}
+
+- (void)addDividerToCard:(UIView *)card atY:(CGFloat)y {
+    UIView *line = [[UIView alloc] initWithFrame:CGRectMake(16, y, card.bounds.size.width - 32, 0.5)];
+    line.backgroundColor = [UIColor colorWithWhite:0.20 alpha:1.0];
+    [card addSubview:line];
+}
+
+- (UISwitch *)addSwitchRowToCard:(UIView *)card atY:(CGFloat)y title:(NSString *)title isOn:(BOOL)isOn action:(SEL)action {
+    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(16, y + 6, card.bounds.size.width - 90, 24)];
     lbl.text = title;
     lbl.textColor = [UIColor whiteColor];
-    lbl.font = [UIFont systemFontOfSize:15];
+    lbl.font = [UIFont boldSystemFontOfSize:16];
     [card addSubview:lbl];
 
-    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(w - 67, y + 9.5, 51, 31)];
+    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(card.bounds.size.width - 67, y + 3, 51, 31)];
     sw.on = isOn;
+    sw.onTintColor = ColorFromHex(@"#00B0FF");
     [sw addTarget:self action:action forControlEvents:UIControlEventValueChanged];
     [card addSubview:sw];
     return sw;
 }
 
-- (UIView *)addColorRowToCard:(UIView *)card y:(CGFloat)y width:(CGFloat)w title:(NSString *)title tag:(NSInteger)tag {
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(16, y, w - 32, 0.5)];
-    sep.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1.0];
-    [card addSubview:sep];
+- (void)addColorRowToCard:(UIView *)card atY:(CGFloat)y title:(NSString *)title subtitle:(NSString *)subtitle target:(ColorTargetType)target {
+    CGFloat w = card.bounds.size.width;
 
-    UIButton *rowBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    rowBtn.frame = CGRectMake(0, y, w, 50);
-    rowBtn.tag = tag;
-    [rowBtn addTarget:self action:@selector(openPickerForButton:) forControlEvents:UIControlEventTouchUpInside];
-    [card addSubview:rowBtn];
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, y, w, 58)];
+    [card addSubview:row];
 
-    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 13, w - 76, 24)];
-    lbl.text = title;
-    lbl.textColor = [UIColor whiteColor];
-    lbl.font = [UIFont systemFontOfSize:15];
-    lbl.userInteractionEnabled = NO;
-    [rowBtn addSubview:lbl];
+    UIButton *paletteBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    paletteBtn.frame = CGRectMake(16, 11, 36, 36);
+    paletteBtn.layer.cornerRadius = 18.0;
+    paletteBtn.layer.borderWidth = 2.0;
+    paletteBtn.layer.borderColor = [UIColor colorWithWhite:0.35 alpha:1.0].CGColor;
+    paletteBtn.tag = target;
+    [paletteBtn addTarget:self action:@selector(openPaletteForTarget:) forControlEvents:UIControlEventTouchUpInside];
+    [row addSubview:paletteBtn];
+    self.rowColorDots[@(target)] = paletteBtn;
 
-    UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(w - 46, 10, 30, 30)];
-    dot.layer.cornerRadius = 15.0;
-    dot.layer.borderWidth = 2.0;
-    dot.layer.borderColor = [UIColor colorWithWhite:0.45 alpha:1.0].CGColor;
-    dot.userInteractionEnabled = NO;
-    [rowBtn addSubview:dot];
+    UILabel *tLbl = [[UILabel alloc] initWithFrame:CGRectMake(62, 10, w - 165, 20)];
+    tLbl.text = title;
+    tLbl.textColor = [UIColor whiteColor];
+    tLbl.font = [UIFont boldSystemFontOfSize:15.5];
+    [row addSubview:tLbl];
 
-    return dot;
+    UILabel *sLbl = [[UILabel alloc] initWithFrame:CGRectMake(62, 31, w - 165, 16)];
+    sLbl.text = subtitle;
+    sLbl.textColor = [UIColor colorWithWhite:0.50 alpha:1.0];
+    sLbl.font = [UIFont systemFontOfSize:12];
+    [row addSubview:sLbl];
+
+    UIButton *hexBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    hexBtn.frame = CGRectMake(w - 98, 14, 82, 30);
+    hexBtn.backgroundColor = [UIColor colorWithWhite:0.16 alpha:1.0];
+    hexBtn.layer.cornerRadius = 8.0;
+    hexBtn.tag = target;
+    [hexBtn addTarget:self action:@selector(promptHexForTarget:) forControlEvents:UIControlEventTouchUpInside];
+    [row addSubview:hexBtn];
+
+    UILabel *hexLbl = [[UILabel alloc] initWithFrame:hexBtn.bounds];
+    hexLbl.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    hexLbl.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightSemibold];
+    hexLbl.textAlignment = NSTextAlignmentCenter;
+    [hexBtn addSubview:hexLbl];
+    self.rowHexLabels[@(target)] = hexLbl;
 }
 
-- (void)updateSelectionIndicators {
-    UIColor *current = GetCustomAccentColor();
-    NSString *currentHex = HexFromColor(current);
-    self.hexLabel.text = currentHex;
-    self.customPaletteBtn.backgroundColor = current;
-    self.previewSubscribeBtn.backgroundColor = current;
-    self.previewHeartView.tintColor = current;
-    self.plusToggleSwitch.onTintColor = current;
-    self.plusGradToggleSwitch.onTintColor = current;
-    self.plusBlurSlider.minimumTrackTintColor = current;
+#pragma mark - Логика обновления значений и предпросмотра
 
-    for (NSInteger i = 0; i < (NSInteger)self.presetButtons.count; i++) {
-        UIButton *btn = self.presetButtons[i];
-        NSString *hex = self.presetHexes[i];
-        if ([hex caseInsensitiveCompare:currentHex] == NSOrderedSame) {
-            btn.layer.borderWidth = 3.0;
-            btn.layer.borderColor = [UIColor whiteColor].CGColor;
-        } else {
-            btn.layer.borderWidth = 0.0;
-        }
+- (NSString *)hexForTarget:(ColorTargetType)target {
+    switch (target) {
+        case ColorTargetAccent:       return GetSavedHex(kAccentColorHexKey, @"#00B0FF");
+        case ColorTargetPlusCenter:   return GetSavedHex(kPlusCenterColorKey, @"#FFFFFF");
+        case ColorTargetPlusBrackets: return GetSavedHex(kPlusBracketsColorKey, @"#00B0FF");
+        case ColorTargetPlusIcon:     return GetSavedHex(kPlusIconColorKey, @"#161823");
+        case ColorTargetGrad1:        return GetSavedHex(kPlusGradColor1Key, @"#25F4EE");
+        case ColorTargetGrad2:        return GetSavedHex(kPlusGradColor2Key, @"#FE2C55");
     }
-
-    self.plusLeftDot.backgroundColor   = ColorFromHex(GetPlusHex(kPlusLeftHexKey,   @"#00F2EA"));
-    self.plusRightDot.backgroundColor  = ColorFromHex(GetPlusHex(kPlusRightHexKey,  @"#33B5E5"));
-    self.plusCenterDot.backgroundColor = ColorFromHex(GetPlusHex(kPlusCenterHexKey, @"#FFFFFF"));
-    self.plusGrad1Dot.backgroundColor  = ColorFromHex(GetPlusHex(kPlusGrad1HexKey,  @"#33B5E5"));
-    self.plusGrad2Dot.backgroundColor  = ColorFromHex(GetPlusHex(kPlusGrad2HexKey,  @"#866BF2"));
-
-    CGFloat blur = GetPlusBlur();
-    self.plusBlurValueLabel.text = [NSString stringWithFormat:@"%ld%%", (long)lroundf((float)(blur * 100))];
-    self.plusPreviewImageView.image = RenderCustomVectorPlusImage(CGSizeMake(78, 49));
 }
 
-- (void)applyNewAccentColor:(UIColor *)color {
-    cachedAccentColor = color;
+- (void)saveColor:(UIColor *)color forTarget:(ColorTargetType)target {
     NSString *hex = HexFromColor(color);
-    [[NSUserDefaults standardUserDefaults] setObject:hex forKey:kAccentColorHexKey];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    switch (target) {
+        case ColorTargetAccent:
+            cachedAccentColor = color;
+            [recoloredImageCache removeAllObjects];
+            [ud setObject:hex forKey:kAccentColorHexKey];
+            break;
+        case ColorTargetPlusCenter:
+            [ud setObject:hex forKey:kPlusCenterColorKey];
+            break;
+        case ColorTargetPlusBrackets:
+            [ud setObject:hex forKey:kPlusBracketsColorKey];
+            break;
+        case ColorTargetPlusIcon:
+            [ud setObject:hex forKey:kPlusIconColorKey];
+            break;
+        case ColorTargetGrad1:
+            [ud setObject:hex forKey:kPlusGradColor1Key];
+            break;
+        case ColorTargetGrad2:
+            [ud setObject:hex forKey:kPlusGradColor2Key];
+            break;
+    }
+    [ud synchronize];
+    [self refreshAllUIValues];
+    if (self.onSettingsChanged) self.onSettingsChanged();
+}
+
+- (void)refreshAllUIValues {
+    NSArray *targets = @[@(ColorTargetAccent), @(ColorTargetPlusCenter), @(ColorTargetPlusBrackets), @(ColorTargetPlusIcon), @(ColorTargetGrad1), @(ColorTargetGrad2)];
+    for (NSNumber *tNum in targets) {
+        ColorTargetType t = [tNum integerValue];
+        NSString *hex = [self hexForTarget:t];
+        UIColor *col = ColorFromHex(hex) ?: [UIColor whiteColor];
+        self.rowHexLabels[tNum].text = hex;
+        self.rowColorDots[tNum].backgroundColor = col;
+    }
+    [self.livePlusPreview applyCurrentStyling];
+}
+
+- (void)togglePlusEnabled:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPlusCustomEnabledKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
-
-    [self updateSelectionIndicators];
-    if (self.onColorChanged) self.onColorChanged();
+    [self.livePlusPreview applyCurrentStyling];
+    if (self.onSettingsChanged) self.onSettingsChanged();
 }
 
-- (void)selectPresetColor:(UIButton *)sender {
-    [self applyNewAccentColor:ColorFromHex(self.presetHexes[sender.tag])];
-}
-
-- (void)togglePlusChanged:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPlusEnabledKey];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    [self updateSelectionIndicators];
-    if (self.onColorChanged) self.onColorChanged();
-}
-
-- (void)togglePlusGradChanged:(UISwitch *)sender {
+- (void)toggleGradEnabled:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPlusGradEnabledKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    [self updateSelectionIndicators];
-    if (self.onColorChanged) self.onColorChanged();
+    [self.livePlusPreview applyCurrentStyling];
+    if (self.onSettingsChanged) self.onSettingsChanged();
 }
 
-- (void)blurSliderChanged:(UISlider *)sender {
-    [[NSUserDefaults standardUserDefaults] setFloat:sender.value forKey:kPlusBlurKey];
+- (void)angleChanged:(UISegmentedControl *)sender {
+    [[NSUserDefaults standardUserDefaults] setInteger:sender.selectedSegmentIndex forKey:kPlusGradAngleKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    [self updateSelectionIndicators];
-    if (self.onColorChanged) self.onColorChanged();
+    [self.livePlusPreview applyCurrentStyling];
+    if (self.onSettingsChanged) self.onSettingsChanged();
 }
 
-- (void)openPickerForButton:(UIButton *)sender {
-    self.activePickerTarget = sender.tag;
+- (void)blurChanged:(UISlider *)sender {
+    self.blurValueLabel.text = [NSString stringWithFormat:@"%ld%%", lroundf(sender.value * 100)];
+    [[NSUserDefaults standardUserDefaults] setFloat:sender.value forKey:kPlusGradBlurKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self.livePlusPreview applyCurrentStyling];
+    if (self.onSettingsChanged) self.onSettingsChanged();
+}
+
+- (void)animatePreviewPressDown:(UIButton *)sender {
+    [UIView animateWithDuration:0.12 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        sender.transform = CGAffineTransformMakeScale(1.16, 1.16);
+    } completion:nil];
+}
+
+- (void)animatePreviewPressUp:(UIButton *)sender {
+    [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.65 initialSpringVelocity:0.8 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        sender.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+
+- (void)openPaletteForTarget:(UIButton *)sender {
+    self.activeColorTarget = (ColorTargetType)sender.tag;
     if (@available(iOS 14.0, *)) {
         UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
-        switch (sender.tag) {
-            case 1:  picker.selectedColor = ColorFromHex(GetPlusHex(kPlusLeftHexKey,   @"#00F2EA")); break;
-            case 2:  picker.selectedColor = ColorFromHex(GetPlusHex(kPlusRightHexKey,  @"#33B5E5")); break;
-            case 3:  picker.selectedColor = ColorFromHex(GetPlusHex(kPlusCenterHexKey, @"#FFFFFF")); break;
-            case 4:  picker.selectedColor = ColorFromHex(GetPlusHex(kPlusGrad1HexKey,  @"#33B5E5")); break;
-            case 5:  picker.selectedColor = ColorFromHex(GetPlusHex(kPlusGrad2HexKey,  @"#866BF2")); break;
-            default: picker.selectedColor = GetCustomAccentColor(); break;
-        }
+        picker.selectedColor = ColorFromHex([self hexForTarget:self.activeColorTarget]) ?: [UIColor whiteColor];
         picker.supportsAlpha = NO;
         picker.delegate = self;
         [self presentViewController:picker animated:YES completion:nil];
     }
 }
 
-- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController {
-    UIColor *picked = viewController.selectedColor;
-    NSString *hex = HexFromColor(picked);
+- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
+    [self saveColor:viewController.selectedColor forTarget:self.activeColorTarget];
+}
 
-    if (self.activePickerTarget == 0) {
-        [self applyNewAccentColor:picked];
-        return;
-    }
+- (void)promptHexForTarget:(UIButton *)sender {
+    ColorTargetType target = (ColorTargetType)sender.tag;
+    NSString *currentHex = [self hexForTarget:target];
 
-    NSString *targetKey = kPlusLeftHexKey;
-    if (self.activePickerTarget == 2) targetKey = kPlusRightHexKey;
-    else if (self.activePickerTarget == 3) targetKey = kPlusCenterHexKey;
-    else if (self.activePickerTarget == 4) targetKey = kPlusGrad1HexKey;
-    else if (self.activePickerTarget == 5) targetKey = kPlusGrad2HexKey;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Ввод HEX-кода"
+                                                                   message:@"Введите 6-значный код цвета (например, #00B0FF)"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.text = currentHex;
+        textField.placeholder = @"#00B0FF";
+        textField.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+    }];
 
-    [[NSUserDefaults standardUserDefaults] setObject:hex forKey:targetKey];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    [self updateSelectionIndicators];
-    if (self.onColorChanged) self.onColorChanged();
+    [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Применить" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *input = alert.textFields.firstObject.text;
+        UIColor *parsed = ColorFromHex(input);
+        if (parsed) {
+            [self saveColor:parsed forTarget:target];
+        }
+    }]];
+
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 @end
 
-#pragma mark - Controller
+#pragma mark - Контроллер жеста и шторки
 
 @interface AccentColorController : NSObject <UIGestureRecognizerDelegate>
 + (instancetype)sharedInstance;
@@ -908,7 +963,6 @@ static void RefreshViewHierarchy(UIView *view) {
     UITapGestureRecognizer *fiveTapTwoFingers = [[UITapGestureRecognizer alloc]
         initWithTarget:self
                 action:@selector(handleTwoFingerFiveTaps:)];
-
     fiveTapTwoFingers.name = @"TikTokAccentTwoFingerFiveTaps";
     fiveTapTwoFingers.numberOfTouchesRequired = 2;
     fiveTapTwoFingers.numberOfTapsRequired = 5;
@@ -946,7 +1000,7 @@ static void RefreshViewHierarchy(UIView *view) {
 
     AccentColorSheetViewController *sheetVC = [[AccentColorSheetViewController alloc] init];
     __weak typeof(self) weakSelf = self;
-    sheetVC.onColorChanged = ^{
+    sheetVC.onSettingsChanged = ^{
         [weakSelf refreshAllWindows];
     };
 
@@ -954,8 +1008,8 @@ static void RefreshViewHierarchy(UIView *view) {
         UISheetPresentationController *sheet = sheetVC.sheetPresentationController;
         if (sheet) {
             sheet.detents = @[
-                [UISheetPresentationControllerDetent largeDetent],
-                [UISheetPresentationControllerDetent mediumDetent]
+                [UISheetPresentationControllerDetent mediumDetent],
+                [UISheetPresentationControllerDetent largeDetent]
             ];
             sheet.prefersGrabberVisible = NO;
             sheet.preferredCornerRadius = 24.0;
@@ -986,12 +1040,8 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 
 @implementation UIColor (CustomAccent)
-
 + (UIColor *)cc_colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
     if (IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
-        if (IsCalledFromStreakOrChatStack()) {
-            return [self cc_colorWithRed:red green:green blue:blue alpha:alpha];
-        }
         return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
     }
     return [self cc_colorWithRed:red green:green blue:blue alpha:alpha];
@@ -999,9 +1049,6 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 + (UIColor *)cc_colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
     if (IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
-        if (IsCalledFromStreakOrChatStack()) {
-            return [self cc_colorWithDisplayP3Red:red green:green blue:blue alpha:alpha];
-        }
         return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
     }
     return [self cc_colorWithDisplayP3Red:red green:green blue:blue alpha:alpha];
@@ -1019,11 +1066,9 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     }
     return orig;
 }
-
 @end
 
 @implementation UIImageView (CustomAccent)
-
 - (void)cc_setImage:(UIImage *)image {
     if (IsLikelyLikeHeartView(self)) {
         [self cc_setImage:RecolorLikeHeartOnly(image)];
@@ -1031,11 +1076,9 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     }
     [self cc_setImage:image];
 }
-
 @end
 
 @implementation CAShapeLayer (CustomAccent)
-
 - (void)cc_setFillColor:(CGColorRef)color {
     if (IsTikTokBrandCGColor(color)) {
         CGFloat a = CGColorGetAlpha(color);
@@ -1053,13 +1096,25 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     }
     [self cc_setStrokeColor:color];
 }
+@end
 
+@implementation UIControl (CustomPlusAnimation)
+- (void)cc_plusTouchDown {
+    [UIView animateWithDuration:0.12 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.transform = CGAffineTransformMakeScale(1.16, 1.16);
+    } completion:nil];
+}
+
+- (void)cc_plusTouchUp {
+    [UIView animateWithDuration:0.20 delay:0 usingSpringWithDamping:0.65 initialSpringVelocity:0.8 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
 @end
 
 @implementation UIView (CustomAccent)
-
 - (void)cc_setBackgroundColor:(UIColor *)color {
-    if (self.tag != 778899 && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
+    if (!IsInsideCustomSheet(self) && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setBackgroundColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
@@ -1067,83 +1122,59 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 
 - (void)cc_setTintColor:(UIColor *)color {
-    if (self.tag != 778899 && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
+    if (!IsInsideCustomSheet(self) && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setTintColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
     [self cc_setTintColor:color];
 }
 
+- (void)cc_layoutSubviews {
+    [self cc_layoutSubviews];
+    if (IsTikTokPlusButton(self)) {
+        SetupCustomPlusOnButton(self);
+    }
+}
+
 - (void)cc_didMoveToWindow {
     [self cc_didMoveToWindow];
-    if (!self.window || self.tag == 778899 || IsStreakCountView(self)) return;
-
-    if ([NSStringFromClass([self class]) isEqualToString:@"AWETabBarPlusButton"] &&
-        [self isKindOfClass:[UIButton class]]) {
-        UIButton *plusBtn = (UIButton *)self;
-        [plusBtn removeTarget:plusBtn action:@selector(cc_plusTouchDown:) forControlEvents:UIControlEventTouchDown];
-        [plusBtn removeTarget:plusBtn action:@selector(cc_plusTouchUp:) forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
-        [plusBtn addTarget:plusBtn action:@selector(cc_plusTouchDown:) forControlEvents:UIControlEventTouchDown];
-        [plusBtn addTarget:plusBtn action:@selector(cc_plusTouchUp:) forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
-        UpdatePlusButtonAppearance(plusBtn);
-        return;
-    }
-
-    if (IsTikTokBrandPink(self.backgroundColor)) {
-        self.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.backgroundColor.CGColor)];
-    }
-    if (IsTikTokBrandPink(self.tintColor)) {
-        self.tintColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.tintColor.CGColor)];
-    }
-    if ([self isKindOfClass:[UIImageView class]] && IsLikelyLikeHeartView(self)) {
-        UIImageView *iv = (UIImageView *)self;
-        if (iv.image) {
-            UIImage *recolored = RecolorLikeHeartOnly(iv.image);
-            if (recolored != iv.image) {
-                iv.image = recolored;
+    if (self.window && !IsInsideCustomSheet(self) && !IsStreakCountView(self)) {
+        if (IsTikTokPlusButton(self)) {
+            SetupCustomPlusOnButton(self);
+            return;
+        }
+        if (IsTikTokBrandPink(self.backgroundColor)) {
+            self.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.backgroundColor.CGColor)];
+        }
+        if (IsTikTokBrandPink(self.tintColor)) {
+            self.tintColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.tintColor.CGColor)];
+        }
+        if ([self isKindOfClass:[UIImageView class]] && IsLikelyLikeHeartView(self)) {
+            UIImageView *iv = (UIImageView *)self;
+            if (iv.image) {
+                UIImage *recolored = RecolorLikeHeartOnly(iv.image);
+                if (recolored != iv.image) {
+                    iv.image = recolored;
+                }
             }
         }
     }
 }
-
-- (void)cc_layoutSubviews {
-    [self cc_layoutSubviews];
-    if ([NSStringFromClass([self class]) isEqualToString:@"AWETabBarPlusButton"] &&
-        [self isKindOfClass:[UIButton class]]) {
-        UpdatePlusButtonAppearance((UIButton *)self);
-    }
-}
-
 @end
 
 @implementation UILabel (CustomAccent)
-
 - (void)cc_setTextColor:(UIColor *)color {
-    if (!IsStreakCountView(self) && IsTikTokBrandPink(color)) {
+    if (!IsInsideCustomSheet(self) && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setTextColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
         return;
     }
     [self cc_setTextColor:color];
 }
-
 @end
 
 @implementation UIButton (CustomAccent)
-
-- (void)cc_plusTouchDown:(UIButton *)sender {
-    [UIView animateWithDuration:0.16 delay:0 options:(UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction) animations:^{
-        sender.transform = CGAffineTransformMakeScale(1.12, 1.12);
-    } completion:nil];
-}
-
-- (void)cc_plusTouchUp:(UIButton *)sender {
-    [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.58 initialSpringVelocity:0.8 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        sender.transform = CGAffineTransformIdentity;
-    } completion:nil];
-}
-
 - (void)cc_setTitleColor:(UIColor *)color forState:(UIControlState)state {
-    if (!IsStreakCountView(self) && IsTikTokBrandPink(color)) {
+    if (!IsInsideCustomSheet(self) && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
         [self cc_setTitleColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)] forState:state];
         return;
     }
@@ -1151,31 +1182,15 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 }
 
 - (void)cc_setImage:(UIImage *)image forState:(UIControlState)state {
-    if ([NSStringFromClass([self class]) isEqualToString:@"AWETabBarPlusButton"]) {
-        // Наши собственные вызовы пропускаем без изменений
-        if (gApplyingPlusImage) {
-            [self cc_setImage:image forState:state];
-            return;
-        }
-        // Оригинальная картинка от TikTok: запоминаем и подменяем на свою
-        if (image && image.size.width > 40 && image.size.height > 20) {
-            rawOriginalPlusImage = image;
-            objc_setAssociatedObject(self, kPlusSigKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
-            UpdatePlusButtonAppearance(self);
-            return;
-        }
-    }
     if (IsLikelyLikeHeartView(self)) {
         [self cc_setImage:RecolorLikeHeartOnly(image) forState:state];
         return;
     }
     [self cc_setImage:image forState:state];
 }
-
 @end
 
 @implementation UIProgressView (CustomAccent)
-
 - (void)cc_setProgressTintColor:(UIColor *)color {
     if (IsTikTokBrandPink(color)) {
         [self cc_setProgressTintColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
@@ -1183,11 +1198,9 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     }
     [self cc_setProgressTintColor:color];
 }
-
 @end
 
 @implementation UISwitch (CustomAccent)
-
 - (void)cc_setOnTintColor:(UIColor *)color {
     if (IsTikTokBrandPink(color)) {
         [self cc_setOnTintColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
@@ -1195,27 +1208,17 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     }
     [self cc_setOnTintColor:color];
 }
-
 @end
 
 @implementation UIWindow (CustomAccent)
-
 - (void)cc_makeKeyAndVisible {
     [self cc_makeKeyAndVisible];
     [[AccentColorController sharedInstance] attachGestureToWindow:self];
 }
-
 @end
-
-#pragma mark - Entry point
 
 __attribute__((constructor))
 static void InitCustomAccentTweak(void) {
-    NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
-    if (!bundleID || (![bundleID containsString:@"musically"] && ![bundleID containsString:@"tiktok"])) {
-        return;
-    }
-
     SwizzleClassMethod([UIColor class], @selector(colorWithRed:green:blue:alpha:), @selector(cc_colorWithRed:green:blue:alpha:));
     SwizzleClassMethod([UIColor class], @selector(colorWithDisplayP3Red:green:blue:alpha:), @selector(cc_colorWithDisplayP3Red:green:blue:alpha:));
     SwizzleClassMethod([UIColor class], @selector(colorNamed:), @selector(cc_colorNamed:));
@@ -1223,10 +1226,11 @@ static void InitCustomAccentTweak(void) {
     SwizzleInstanceMethod([UIImageView class], @selector(setImage:), @selector(cc_setImage:));
     SwizzleInstanceMethod([CAShapeLayer class], @selector(setFillColor:), @selector(cc_setFillColor:));
     SwizzleInstanceMethod([CAShapeLayer class], @selector(setStrokeColor:), @selector(cc_setStrokeColor:));
+
     SwizzleInstanceMethod([UIView class], @selector(setBackgroundColor:), @selector(cc_setBackgroundColor:));
     SwizzleInstanceMethod([UIView class], @selector(setTintColor:), @selector(cc_setTintColor:));
-    SwizzleInstanceMethod([UIView class], @selector(didMoveToWindow), @selector(cc_didMoveToWindow));
     SwizzleInstanceMethod([UIView class], @selector(layoutSubviews), @selector(cc_layoutSubviews));
+    SwizzleInstanceMethod([UIView class], @selector(didMoveToWindow), @selector(cc_didMoveToWindow));
     SwizzleInstanceMethod([UILabel class], @selector(setTextColor:), @selector(cc_setTextColor:));
     SwizzleInstanceMethod([UIButton class], @selector(setTitleColor:forState:), @selector(cc_setTitleColor:forState:));
     SwizzleInstanceMethod([UIButton class], @selector(setImage:forState:), @selector(cc_setImage:forState:));
