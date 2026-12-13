@@ -6,13 +6,15 @@
 static NSString *const kAccentColorHexKey      = @"CustomTikTokAccentHex";
 static NSString *const kPlusCustomEnabledKey   = @"CustomPlusEnabled";
 static NSString *const kPlusCenterColorKey     = @"CustomPlusCenterHex";
-static NSString *const kPlusBracketsColorKey   = @"CustomPlusBracketsHex";
 static NSString *const kPlusIconColorKey       = @"CustomPlusIconHex";
 static NSString *const kPlusGradEnabledKey     = @"CustomPlusGradEnabled";
 static NSString *const kPlusGradColor1Key      = @"CustomPlusGradColor1";
 static NSString *const kPlusGradColor2Key      = @"CustomPlusGradColor2";
 static NSString *const kPlusGradAngleKey       = @"CustomPlusGradAngle"; // 0: Горизонталь, 1: Вертикаль, 2: Диагональ
 static NSString *const kPlusGradBlurKey        = @"CustomPlusGradBlur";  // 0.0 ... 1.0
+
+static NSString *const kPlusLeftColorKey       = @"CustomPlusLeftHex";
+static NSString *const kPlusRightColorKey      = @"CustomPlusRightHex";
 
 static UIColor *cachedAccentColor = nil;
 static NSCache *recoloredImageCache = nil;
@@ -29,7 +31,7 @@ static UIColor *ColorFromHex(NSString *hexString) {
     unsigned rgbValue = 0;
     NSScanner *scanner = [NSScanner scannerWithString:clean];
     if (![scanner scanHexInt:&rgbValue]) return nil;
-    return [UIColor colorWithRed:((rgbValue & 0xFF0000) >> 16) / 255.0
+    return [[UIColor alloc] initWithRed:((rgbValue & 0xFF0000) >> 16) / 255.0
                            green:((rgbValue & 0xFF00) >> 8) / 255.0
                             blue:(rgbValue & 0xFF) / 255.0
                            alpha:1.0];
@@ -230,37 +232,80 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
 
 #pragma mark - Кастомная векторная кнопка Плюс (точная копия без полосок сверху)
 
+// Контуры взяты из icon_no_edge_cropped.svg (viewBox: 52 25.495 129 84.019)
+static UIBezierPath *PlusOuterPath(void) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(76.305, 25.495)];
+    [p addLineToPoint:CGPointMake(156.695, 25.495)];
+    [p addCurveToPoint:CGPointMake(181, 49.803) controlPoint1:CGPointMake(170.136, 25.495) controlPoint2:CGPointMake(181, 36.361)];
+    [p addLineToPoint:CGPointMake(181, 85.206)];
+    [p addCurveToPoint:CGPointMake(156.695, 109.514) controlPoint1:CGPointMake(181, 98.648) controlPoint2:CGPointMake(170.136, 109.514)];
+    [p addLineToPoint:CGPointMake(76.305, 109.514)];
+    [p addCurveToPoint:CGPointMake(52, 85.206) controlPoint1:CGPointMake(62.864, 109.514) controlPoint2:CGPointMake(52, 98.648)];
+    [p addLineToPoint:CGPointMake(52, 49.803)];
+    [p addCurveToPoint:CGPointMake(76.305, 25.495) controlPoint1:CGPointMake(52, 36.361) controlPoint2:CGPointMake(62.864, 25.495)];
+    [p closePath];
+    return p;
+}
+
+static UIBezierPath *PlusCenterPath(void) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(88.678, 25.495)];
+    [p addLineToPoint:CGPointMake(144.332, 25.495)];
+    [p addCurveToPoint:CGPointMake(170.492, 51.837) controlPoint1:CGPointMake(160.499, 25.495) controlPoint2:CGPointMake(170.492, 35.558)];
+    [p addLineToPoint:CGPointMake(170.492, 83.172)];
+    [p addCurveToPoint:CGPointMake(144.332, 109.514) controlPoint1:CGPointMake(170.492, 99.451) controlPoint2:CGPointMake(160.499, 109.514)];
+    [p addLineToPoint:CGPointMake(88.678, 109.514)];
+    [p addCurveToPoint:CGPointMake(62.518, 83.172) controlPoint1:CGPointMake(72.511, 109.514) controlPoint2:CGPointMake(62.518, 99.451)];
+    [p addLineToPoint:CGPointMake(62.518, 51.837)];
+    [p addCurveToPoint:CGPointMake(88.678, 25.495) controlPoint1:CGPointMake(62.518, 35.558) controlPoint2:CGPointMake(72.511, 25.495)];
+    [p closePath];
+    return p;
+}
+
 @interface CustomTikTokPlusOverlay : UIView
-@property (nonatomic, strong) UIView *leftBracketView;
-@property (nonatomic, strong) UIView *rightBracketView;
-@property (nonatomic, strong) UIView *centerCapsuleView;
-@property (nonatomic, strong) CAGradientLayer *centerGradientLayer;
-@property (nonatomic, strong) CAShapeLayer *plusShapeLayer;
+@property (nonatomic, strong) CALayer *artLayer;
+@property (nonatomic, strong) CALayer *leftLayer;
+@property (nonatomic, strong) CALayer *rightLayer;
+@property (nonatomic, strong) CAGradientLayer *centerLayer;
+@property (nonatomic, strong) CALayer *iconLayer;
 - (void)applyCurrentStyling;
 @end
 
 @implementation CustomTikTokPlusOverlay
 
+// Слой-заливка, обрезанный по контуру. Всё в координатах SVG.
+- (void)setupLayer:(CALayer *)layer path:(UIBezierPath *)path clip:(CGRect)clip {
+    CGRect box = CGRectMake(52, 25.495, 129, 84.019);
+    layer.frame = CGRectIsNull(clip) ? box : CGRectIntersection(box, clip);
+    layer.bounds = (CGRect){layer.frame.origin, layer.frame.size};
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.path = path.CGPath;
+    layer.mask = mask;
+    [self.artLayer addSublayer:layer];
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
         self.userInteractionEnabled = NO;
-        self.backgroundColor = [UIColor clearColor];
+        self.artLayer = [CALayer layer];
+        self.artLayer.anchorPoint = CGPointZero;
+        self.artLayer.bounds = CGRectMake(52, 25.495, 129, 84.019);
+        [self.layer addSublayer:self.artLayer];
 
-        self.leftBracketView = [[UIView alloc] init];
-        self.rightBracketView = [[UIView alloc] init];
-        self.centerCapsuleView = [[UIView alloc] init];
-        self.centerCapsuleView.clipsToBounds = YES;
+        self.leftLayer = [CALayer layer];
+        self.rightLayer = [CALayer layer];
+        self.centerLayer = [CAGradientLayer layer];
+        self.iconLayer = [CALayer layer];
 
-        self.centerGradientLayer = [CAGradientLayer layer];
-        [self.centerCapsuleView.layer insertSublayer:self.centerGradientLayer atIndex:0];
+        [self setupLayer:self.leftLayer path:PlusOuterPath() clip:CGRectMake(0, 0, 88, 147)];
+        [self setupLayer:self.rightLayer path:PlusOuterPath() clip:CGRectMake(145, 0, 89, 147)];
+        [self setupLayer:self.centerLayer path:PlusCenterPath() clip:CGRectNull];
 
-        self.plusShapeLayer = [CAShapeLayer layer];
-        [self.centerCapsuleView.layer addSublayer:self.plusShapeLayer];
-
-        [self addSubview:self.leftBracketView];
-        [self addSubview:self.rightBracketView];
-        [self addSubview:self.centerCapsuleView];
+        UIBezierPath *plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(96.25, 64.519, 38.996, 7.471) cornerRadius:1.453];
+        [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(111.997, 48.76, 7.498, 38.997) cornerRadius:1.474]];
+        [self setupLayer:self.iconLayer path:plus clip:CGRectNull];
     }
     return self;
 }
@@ -271,39 +316,9 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
     CGFloat h = self.bounds.size.height;
     if (w <= 0 || h <= 0) return;
 
-    CGFloat btnW = MIN(w, 44.0);
-    CGFloat btnH = MIN(h, 28.5);
-    CGFloat startX = (w - btnW) / 2.0;
-    CGFloat startY = (h - btnH) / 2.0;
-
-    CGFloat bracketWidth = btnW * 0.16;
-    CGFloat centerW = btnW - bracketWidth * 1.15;
-    CGFloat cornerRadius = btnH * 0.28;
-
-    self.leftBracketView.frame = CGRectMake(startX, startY, cornerRadius * 2.1, btnH);
-    self.leftBracketView.layer.cornerRadius = cornerRadius;
-    self.leftBracketView.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner;
-
-    self.rightBracketView.frame = CGRectMake(startX + btnW - cornerRadius * 2.1, startY, cornerRadius * 2.1, btnH);
-    self.rightBracketView.layer.cornerRadius = cornerRadius;
-    self.rightBracketView.layer.maskedCorners = kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner;
-
-    CGFloat centerX = startX + (btnW - centerW) / 2.0;
-    self.centerCapsuleView.frame = CGRectMake(centerX, startY, centerW, btnH);
-    self.centerCapsuleView.layer.cornerRadius = cornerRadius * 0.92;
-    self.centerGradientLayer.frame = self.centerCapsuleView.bounds;
-
-    CGFloat plusArm = MIN(centerW, btnH) * 0.42;
-    CGFloat plusThick = MAX(2.1, btnH * 0.082);
-    CGFloat cx = centerW / 2.0;
-    CGFloat cy = btnH / 2.0;
-
-    UIBezierPath *hBar = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(cx - plusArm / 2.0, cy - plusThick / 2.0, plusArm, plusThick)
-                                                     cornerRadius:plusThick / 2.0];
-    UIBezierPath *vBar = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(cx - plusThick / 2.0, cy - plusArm / 2.0, plusThick, plusArm)
-                                                     cornerRadius:plusThick / 2.0];
-    [hBar appendPath:vBar];
-    self.plusShapeLayer.path = hBar.CGPath;
+    CGFloat scale = MIN(MIN(w, 44.0) / 129.0, h / 84.019);
+    self.artLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
+    self.artLayer.position = CGPointMake((w - 129.0 * scale) / 2.0, (h - 84.019 * scale) / 2.0);
 
     [self applyCurrentStyling];
 }
@@ -314,42 +329,32 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
     self.hidden = !enabled;
     if (!enabled) return;
 
-    UIColor *centerColor   = ColorFromHex(GetSavedHex(kPlusCenterColorKey, @"#FFFFFF")) ?: [UIColor whiteColor];
-    UIColor *bracketsColor = ColorFromHex(GetSavedHex(kPlusBracketsColorKey, @"#00B0FF")) ?: ColorFromHex(@"#00B0FF");
-    UIColor *iconColor     = ColorFromHex(GetSavedHex(kPlusIconColorKey, @"#161823")) ?: [UIColor blackColor];
+    UIColor *centerColor = ColorFromHex(GetSavedHex(kPlusCenterColorKey, @"#FFFFFF")) ?: [UIColor whiteColor];
+    UIColor *leftColor   = ColorFromHex(GetSavedHex(kPlusLeftColorKey, @"#20D5EC")) ?: ColorFromHex(@"#20D5EC");
+    UIColor *rightColor  = ColorFromHex(GetSavedHex(kPlusRightColorKey, @"#FA2D6C")) ?: ColorFromHex(@"#FA2D6C");
+    UIColor *iconColor   = ColorFromHex(GetSavedHex(kPlusIconColorKey, @"#161823")) ?: [UIColor blackColor];
 
-    self.leftBracketView.backgroundColor = bracketsColor;
-    self.rightBracketView.backgroundColor = bracketsColor;
-    self.plusShapeLayer.fillColor = iconColor.CGColor;
+    self.leftLayer.backgroundColor = leftColor.CGColor;
+    self.rightLayer.backgroundColor = rightColor.CGColor;
+    self.iconLayer.backgroundColor = iconColor.CGColor;
 
-    BOOL gradEnabled = [ud boolForKey:kPlusGradEnabledKey];
-    if (gradEnabled) {
-        UIColor *c1 = ColorFromHex(GetSavedHex(kPlusGradColor1Key, @"#25F4EE")) ?: [UIColor cyanColor];
-        UIColor *c2 = ColorFromHex(GetSavedHex(kPlusGradColor2Key, @"#FE2C55")) ?: [UIColor systemPinkColor];
-        NSInteger angle = [ud integerForKey:kPlusGradAngleKey];
-        CGFloat blur = ([ud objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [ud floatForKey:kPlusGradBlurKey];
-
-        self.centerCapsuleView.backgroundColor = c1;
-        self.centerGradientLayer.hidden = NO;
-        self.centerGradientLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor];
-
-        CGFloat halfSpread = 0.06 + (blur * 0.44);
-        self.centerGradientLayer.locations = @[@(0.5 - halfSpread), @(0.5 + halfSpread)];
-
-        if (angle == 0) {
-            self.centerGradientLayer.startPoint = CGPointMake(0.0, 0.5);
-            self.centerGradientLayer.endPoint   = CGPointMake(1.0, 0.5);
-        } else if (angle == 1) {
-            self.centerGradientLayer.startPoint = CGPointMake(0.5, 0.0);
-            self.centerGradientLayer.endPoint   = CGPointMake(0.5, 1.0);
-        } else {
-            self.centerGradientLayer.startPoint = CGPointMake(0.0, 0.0);
-            self.centerGradientLayer.endPoint   = CGPointMake(1.0, 1.0);
-        }
-    } else {
-        self.centerGradientLayer.hidden = YES;
-        self.centerCapsuleView.backgroundColor = centerColor;
+    if (![ud boolForKey:kPlusGradEnabledKey]) {
+        self.centerLayer.colors = nil;
+        self.centerLayer.backgroundColor = centerColor.CGColor;
+        return;
     }
+
+    UIColor *c1 = ColorFromHex(GetSavedHex(kPlusGradColor1Key, @"#25F4EE")) ?: [UIColor cyanColor];
+    UIColor *c2 = ColorFromHex(GetSavedHex(kPlusGradColor2Key, @"#FE2C55")) ?: [UIColor systemPinkColor];
+    NSInteger angle = [ud integerForKey:kPlusGradAngleKey];
+    CGFloat blur = ([ud objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [ud floatForKey:kPlusGradBlurKey];
+    CGFloat halfSpread = 0.06 + (blur * 0.44);
+
+    self.centerLayer.backgroundColor = c1.CGColor;
+    self.centerLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor];
+    self.centerLayer.locations = @[@(0.5 - halfSpread), @(0.5 + halfSpread)];
+    self.centerLayer.startPoint = (angle == 0) ? CGPointMake(0.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 0.0) : CGPointMake(0.0, 0.0);
+    self.centerLayer.endPoint   = (angle == 0) ? CGPointMake(1.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 1.0) : CGPointMake(1.0, 1.0);
 }
 
 @end
@@ -505,7 +510,8 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     ColorTargetPlusBrackets,
     ColorTargetPlusIcon,
     ColorTargetGrad1,
-    ColorTargetGrad2
+    ColorTargetGrad2,
+    ColorTargetPlusRight
 };
 
 @interface AccentColorSheetViewController : UIViewController <UIColorPickerViewControllerDelegate>
@@ -629,7 +635,12 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     [self addDividerToCard:plusCard atY:cy];
     cy += 6.0;
 
-    [self addColorRowToCard:plusCard atY:cy title:@"Боковые скобки" subtitle:@"Левая и правая дуги по краям" target:ColorTargetPlusBrackets];
+    [self addColorRowToCard:plusCard atY:cy title:@"Левая скобка" subtitle:@"Дуга слева" target:ColorTargetPlusBrackets];
+    cy += 64.0;
+    [self addDividerToCard:plusCard atY:cy];
+    cy += 6.0;
+
+    [self addColorRowToCard:plusCard atY:cy title:@"Правая скобка" subtitle:@"Дуга справа" target:ColorTargetPlusRight];
     cy += 64.0;
     [self addDividerToCard:plusCard atY:cy];
     cy += 6.0;
@@ -790,7 +801,8 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     switch (target) {
         case ColorTargetAccent:       return GetSavedHex(kAccentColorHexKey, @"#00B0FF");
         case ColorTargetPlusCenter:   return GetSavedHex(kPlusCenterColorKey, @"#FFFFFF");
-        case ColorTargetPlusBrackets: return GetSavedHex(kPlusBracketsColorKey, @"#00B0FF");
+        case ColorTargetPlusBrackets: return GetSavedHex(kPlusLeftColorKey, @"#20D5EC");
+        case ColorTargetPlusRight:    return GetSavedHex(kPlusRightColorKey, @"#FA2D6C");
         case ColorTargetPlusIcon:     return GetSavedHex(kPlusIconColorKey, @"#161823");
         case ColorTargetGrad1:        return GetSavedHex(kPlusGradColor1Key, @"#25F4EE");
         case ColorTargetGrad2:        return GetSavedHex(kPlusGradColor2Key, @"#FE2C55");
@@ -810,7 +822,10 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
             [ud setObject:hex forKey:kPlusCenterColorKey];
             break;
         case ColorTargetPlusBrackets:
-            [ud setObject:hex forKey:kPlusBracketsColorKey];
+            [ud setObject:hex forKey:kPlusLeftColorKey];
+            break;
+        case ColorTargetPlusRight:
+            [ud setObject:hex forKey:kPlusRightColorKey];
             break;
         case ColorTargetPlusIcon:
             [ud setObject:hex forKey:kPlusIconColorKey];
@@ -828,7 +843,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 }
 
 - (void)refreshAllUIValues {
-    NSArray *targets = @[@(ColorTargetAccent), @(ColorTargetPlusCenter), @(ColorTargetPlusBrackets), @(ColorTargetPlusIcon), @(ColorTargetGrad1), @(ColorTargetGrad2)];
+    NSArray *targets = @[@(ColorTargetAccent), @(ColorTargetPlusCenter), @(ColorTargetPlusBrackets), @(ColorTargetPlusIcon), @(ColorTargetGrad1), @(ColorTargetGrad2), @(ColorTargetPlusRight)];
     for (NSNumber *tNum in targets) {
         ColorTargetType t = [tNum integerValue];
         NSString *hex = [self hexForTarget:t];
