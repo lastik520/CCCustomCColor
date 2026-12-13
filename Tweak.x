@@ -16,6 +16,8 @@ static NSString *const kPlusGradBlurKey        = @"CustomPlusGradBlur";  // 0.0 
 static NSString *const kPlusLeftColorKey       = @"CustomPlusLeftHex";
 static NSString *const kPlusRightColorKey      = @"CustomPlusRightHex";
 
+static NSString *const kAccentUserPresetsKey  = @"CustomTikTokAccentPresets";
+
 static UIColor *cachedAccentColor = nil;
 static NSCache *recoloredImageCache = nil;
 
@@ -268,7 +270,7 @@ static UIBezierPath *PlusCenterPath(void) {
 @property (nonatomic, strong) CALayer *leftLayer;
 @property (nonatomic, strong) CALayer *rightLayer;
 @property (nonatomic, strong) CAGradientLayer *centerLayer;
-@property (nonatomic, strong) CALayer *iconLayer;
+@property (nonatomic, strong) CAGradientLayer *iconLayer;
 - (void)applyCurrentStyling;
 @end
 
@@ -297,15 +299,16 @@ static UIBezierPath *PlusCenterPath(void) {
         self.leftLayer = [CALayer layer];
         self.rightLayer = [CALayer layer];
         self.centerLayer = [CAGradientLayer layer];
-        self.iconLayer = [CALayer layer];
+        self.iconLayer = [CAGradientLayer layer];
 
-        [self setupLayer:self.leftLayer path:PlusOuterPath() clip:CGRectMake(0, 0, 88, 147)];
-        [self setupLayer:self.rightLayer path:PlusOuterPath() clip:CGRectMake(145, 0, 89, 147)];
+        UIBezierPath *outer = PlusOuterPath();
+        [self setupLayer:self.leftLayer path:outer clip:CGRectMake(0, 0, 88, 147)];
+        [self setupLayer:self.rightLayer path:outer clip:CGRectMake(145, 0, 89, 147)];
         [self setupLayer:self.centerLayer path:PlusCenterPath() clip:CGRectNull];
 
         UIBezierPath *plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(96.25, 64.519, 38.996, 7.471) cornerRadius:1.453];
         [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(111.997, 48.76, 7.498, 38.997) cornerRadius:1.474]];
-        [self setupLayer:self.iconLayer path:plus clip:CGRectNull];
+        [self setupLayer:self.iconLayer path:plus clip:CGRectMake(96.25, 48.76, 38.996, 38.997)];
     }
     return self;
 }
@@ -316,8 +319,7 @@ static UIBezierPath *PlusCenterPath(void) {
     CGFloat h = self.bounds.size.height;
     if (w <= 0 || h <= 0) return;
 
-    // чуть меньше прежнего (было 44) и с запасом по 1.5pt сверху и снизу
-    CGFloat scale = MIN(MIN(w, 41.5) / 129.0, MAX(h - 3.0, 1.0) / 84.019);
+    CGFloat scale = MIN(MIN(w, 43.0) / 129.0, h / 84.019);
     self.artLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
     self.artLayer.position = CGPointMake((w - 129.0 * scale) / 2.0, (h - 84.019 * scale) / 2.0);
 
@@ -337,11 +339,12 @@ static UIBezierPath *PlusCenterPath(void) {
 
     self.leftLayer.backgroundColor = leftColor.CGColor;
     self.rightLayer.backgroundColor = rightColor.CGColor;
-    self.iconLayer.backgroundColor = iconColor.CGColor;
+    self.centerLayer.backgroundColor = centerColor.CGColor;
 
+    // градиент только на самом плюсике
     if (![ud boolForKey:kPlusGradEnabledKey]) {
-        self.centerLayer.colors = nil;
-        self.centerLayer.backgroundColor = centerColor.CGColor;
+        self.iconLayer.colors = nil;
+        self.iconLayer.backgroundColor = iconColor.CGColor;
         return;
     }
 
@@ -351,11 +354,11 @@ static UIBezierPath *PlusCenterPath(void) {
     CGFloat blur = ([ud objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [ud floatForKey:kPlusGradBlurKey];
     CGFloat halfSpread = 0.06 + (blur * 0.44);
 
-    self.centerLayer.backgroundColor = c1.CGColor;
-    self.centerLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor];
-    self.centerLayer.locations = @[@(0.5 - halfSpread), @(0.5 + halfSpread)];
-    self.centerLayer.startPoint = (angle == 0) ? CGPointMake(0.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 0.0) : CGPointMake(0.0, 0.0);
-    self.centerLayer.endPoint   = (angle == 0) ? CGPointMake(1.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 1.0) : CGPointMake(1.0, 1.0);
+    self.iconLayer.backgroundColor = c1.CGColor;
+    self.iconLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor];
+    self.iconLayer.locations = @[@(0.5 - halfSpread), @(0.5 + halfSpread)];
+    self.iconLayer.startPoint = (angle == 0) ? CGPointMake(0.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 0.0) : CGPointMake(0.0, 0.0);
+    self.iconLayer.endPoint   = (angle == 0) ? CGPointMake(1.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 1.0) : CGPointMake(1.0, 1.0);
 }
 
 @end
@@ -529,6 +532,8 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, UILabel *> *rowHexLabels;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, UIView *> *rowColorDots;
 @property (nonatomic, strong) NSMutableArray<UIButton *> *presetButtons;
+@property (nonatomic, strong) UIScrollView *accentRow;
+@property (nonatomic, assign) BOOL addingAccentPreset;
 @property (nonatomic, strong) UILabel *previewSubscribe;
 @property (nonatomic, strong) UIImageView *previewHeart;
 @property (nonatomic, copy) void (^onSettingsChanged)(void);
@@ -560,10 +565,11 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     CGFloat y = 10.0;
     CGFloat cardW = width - pad * 2;
 
-    UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 80, 32)];
-    header.text = @"Appearance";
+    UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 168, 32)];
+    header.text = @"Акцентный цвет";
     header.textColor = [UIColor whiteColor];
-    header.font = [UIFont boldSystemFontOfSize:26];
+    header.font = [UIFont boldSystemFontOfSize:22];
+    header.adjustsFontSizeToFitWidth = YES;
     [self.mainScroll addSubview:header];
 
     UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -575,56 +581,14 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     [self.mainScroll addSubview:closeBtn];
     y += 42.0;
 
-    // --- АКЦЕНТНЫЙ ЦВЕТ (как в меню до кнопки Плюс) ---
-    UILabel *accTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 100, 26)];
-    accTitle.text = @"Акцентный цвет";
-    accTitle.textColor = [UIColor whiteColor];
-    accTitle.font = [UIFont boldSystemFontOfSize:20];
-    [self.mainScroll addSubview:accTitle];
-
-    UIButton *accHexBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    accHexBtn.frame = CGRectMake(width - pad - 90, y, 90, 26);
-    accHexBtn.tag = ColorTargetAccent;
-    [accHexBtn addTarget:self action:@selector(promptHexForTarget:) forControlEvents:UIControlEventTouchUpInside];
-    [self.mainScroll addSubview:accHexBtn];
-
-    UILabel *accHex = [[UILabel alloc] initWithFrame:accHexBtn.bounds];
-    accHex.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
-    accHex.font = [UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
-    accHex.textAlignment = NSTextAlignmentRight;
-    [accHexBtn addSubview:accHex];
-    self.rowHexLabels[@(ColorTargetAccent)] = accHex;
-    y += 38.0;
-
-    UIScrollView *swatches = [[UIScrollView alloc] initWithFrame:CGRectMake(0, y, width, 64)];
-    swatches.showsHorizontalScrollIndicator = NO;
-    [self.mainScroll addSubview:swatches];
-
-    UIButton *palette = [UIButton buttonWithType:UIButtonTypeSystem];
-    palette.frame = CGRectMake(pad, 6, 52, 52);
-    palette.layer.cornerRadius = 15.0;
-    palette.tag = ColorTargetAccent;
-    palette.tintColor = [UIColor whiteColor];
-    [palette setImage:[UIImage systemImageNamed:@"paintpalette"] forState:UIControlStateNormal];
-    [palette addTarget:self action:@selector(openPaletteForTarget:) forControlEvents:UIControlEventTouchUpInside];
-    [swatches addSubview:palette];
-    self.rowColorDots[@(ColorTargetAccent)] = palette;
-
     self.presetButtons = [NSMutableArray array];
-    CGFloat curX = pad + 66.0;
-    for (NSString *hex in @[@"#33B5E5", @"#00D5FF", @"#866BF2", @"#E98BFF", @"#00C407", @"#00E676", @"#FE2C55"]) {
-        UIButton *circle = [UIButton buttonWithType:UIButtonTypeCustom];
-        circle.frame = CGRectMake(curX, 6, 52, 52);
-        circle.layer.cornerRadius = 26.0;
-        circle.accessibilityIdentifier = hex;
-        [circle addTarget:self action:@selector(selectPreset:) forControlEvents:UIControlEventTouchUpInside];
-        [swatches addSubview:circle];
-        circle.backgroundColor = ColorFromHex(hex); // после addSubview, чтобы цвет не подменился
-        [self.presetButtons addObject:circle];
-        curX += 66.0;
-    }
-    swatches.contentSize = CGSizeMake(curX - 14.0 + pad, 64);
-    y += 68.0;
+    // HEX акцентного цвета стоит в шапке, левее «Готово»
+    [self addHexButtonWithFrame:CGRectMake(width - pad - 160, 12, 84, 28) target:ColorTargetAccent];
+    self.accentRow = [[UIScrollView alloc] initWithFrame:CGRectMake(0, y, width, 64)];
+    self.accentRow.showsHorizontalScrollIndicator = NO;
+    [self.mainScroll addSubview:self.accentRow];
+    [self reloadAccentRow];
+    y += 76.0;
 
     UILabel *desc = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 42)];
     desc.text = @"Заменяет розовый акцент TikTok в лайках, кнопках и вкладках. Обычные иконки и огоньки остаются без изменений.";
@@ -658,138 +622,203 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     [accPreview addSubview:self.previewHeart];
     y += 100.0;
 
-    // --- СЕКЦИЯ: КНОПКА ПЛЮС ---
-    UILabel *plusSectionTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad + 4, y, cardW, 22)];
-    plusSectionTitle.text = @"Кнопка Плюс (+) и Градиент";
-    plusSectionTitle.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
-    plusSectionTitle.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    [self.mainScroll addSubview:plusSectionTitle];
-    y += 28.0;
-
-    // Карточка с живым предпросмотром
-    UIView *previewCard = [self createCardAtY:y width:cardW height:112];
-    [self.mainScroll addSubview:previewCard];
-
-    UILabel *prevTitle = [[UILabel alloc] initWithFrame:CGRectMake(16, 12, cardW - 32, 18)];
-    prevTitle.text = @"Живой предпросмотр (нажми на кнопку для теста)";
-    prevTitle.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
-    prevTitle.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-    [previewCard addSubview:prevTitle];
-
-    UIView *tabBarMock = [[UIView alloc] initWithFrame:CGRectMake((cardW - 140) / 2.0, 40, 140, 56)];
-    tabBarMock.backgroundColor = [UIColor blackColor];
-    tabBarMock.layer.cornerRadius = 14.0;
-    tabBarMock.layer.borderWidth = 1.0;
-    tabBarMock.layer.borderColor = [UIColor colorWithWhite:0.18 alpha:1.0].CGColor;
-    [previewCard addSubview:tabBarMock];
-
-    UIButton *previewTapBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    previewTapBtn.frame = CGRectMake((140 - 46) / 2.0, (56 - 30) / 2.0, 46, 30);
-    [previewTapBtn addTarget:self action:@selector(animatePreviewPressDown:) forControlEvents:UIControlEventTouchDown];
-    [previewTapBtn addTarget:self action:@selector(animatePreviewPressUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-    [tabBarMock addSubview:previewTapBtn];
-
-    self.livePlusPreview = [[CustomTikTokPlusOverlay alloc] initWithFrame:previewTapBtn.bounds];
-    [previewTapBtn addSubview:self.livePlusPreview];
-
-    y += 124.0;
-
-    // Карточка вертикального списка настроек кнопки Плюс
-    UIView *plusCard = [self createCardAtY:y width:cardW height:520];
-    [self.mainScroll addSubview:plusCard];
-
-    CGFloat cy = 12.0;
+    // --- КНОПКА ПЛЮС, в том же стиле ---
+    UILabel *plusTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 28)];
+    plusTitle.text = @"Кнопка Плюс";
+    plusTitle.textColor = [UIColor whiteColor];
+    plusTitle.font = [UIFont boldSystemFontOfSize:26];
+    [self.mainScroll addSubview:plusTitle];
+    y += 38.0;
 
     BOOL plusOn = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusCustomEnabledKey] == nil) ? YES : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
-    self.plusEnableSwitch = [self addSwitchRowToCard:plusCard atY:cy title:@"Кастомная кнопка Плюс" isOn:plusOn action:@selector(togglePlusEnabled:)];
-    cy += 50.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 8.0;
+    self.plusEnableSwitch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Кастомная кнопка" isOn:plusOn action:@selector(togglePlusEnabled:)];
+    y += 46.0;
 
-    [self addColorRowToCard:plusCard atY:cy title:@"Центральный фон" subtitle:@"Заливка середины кнопки" target:ColorTargetPlusCenter];
-    cy += 64.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 6.0;
+    UIView *previewCard = [self createCardAtY:y width:cardW height:86];
+    [self.mainScroll addSubview:previewCard];
+    UILabel *prevHint = [[UILabel alloc] initWithFrame:CGRectMake(16, 10, 220, 18)];
+    prevHint.text = @"Предпросмотр кнопки";
+    prevHint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    prevHint.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    [previewCard addSubview:prevHint];
 
-    [self addColorRowToCard:plusCard atY:cy title:@"Левая скобка" subtitle:@"Дуга слева" target:ColorTargetPlusBrackets];
-    cy += 64.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 6.0;
+    UIButton *tap = [UIButton buttonWithType:UIButtonTypeCustom];
+    tap.frame = CGRectMake((cardW - 46) / 2.0, 40, 46, 30);
+    [tap addTarget:self action:@selector(animatePreviewPressDown:) forControlEvents:UIControlEventTouchDown];
+    [tap addTarget:self action:@selector(animatePreviewPressUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [previewCard addSubview:tap];
+    self.livePlusPreview = [[CustomTikTokPlusOverlay alloc] initWithFrame:tap.bounds];
+    [tap addSubview:self.livePlusPreview];
+    y += 102.0;
 
-    [self addColorRowToCard:plusCard atY:cy title:@"Правая скобка" subtitle:@"Дуга справа" target:ColorTargetPlusRight];
-    cy += 64.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 6.0;
-
-    [self addColorRowToCard:plusCard atY:cy title:@"Значок плюса (+)" subtitle:@"Цвет самого крестика по центру" target:ColorTargetPlusIcon];
-    cy += 64.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 8.0;
+    y = [self addColorRowAtY:y title:@"Центр кнопки" target:ColorTargetPlusCenter];
+    y = [self addColorRowAtY:y title:@"Левая скобка" target:ColorTargetPlusBrackets];
+    y = [self addColorRowAtY:y title:@"Правая скобка" target:ColorTargetPlusRight];
+    y = [self addColorRowAtY:y title:@"Цвет плюсика" target:ColorTargetPlusIcon];
 
     BOOL gradOn = [[NSUserDefaults standardUserDefaults] boolForKey:kPlusGradEnabledKey];
-    self.gradEnableSwitch = [self addSwitchRowToCard:plusCard atY:cy title:@"Градиент фона" isOn:gradOn action:@selector(toggleGradEnabled:)];
-    cy += 50.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 6.0;
+    self.gradEnableSwitch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Градиент на плюсике" isOn:gradOn action:@selector(toggleGradEnabled:)];
+    y += 50.0;
 
-    [self addColorRowToCard:plusCard atY:cy title:@"Градиент: Цвет 1" subtitle:@"Начальный цвет перехода" target:ColorTargetGrad1];
-    cy += 64.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 6.0;
-
-    [self addColorRowToCard:plusCard atY:cy title:@"Градиент: Цвет 2" subtitle:@"Конечный цвет перехода" target:ColorTargetGrad2];
-    cy += 68.0;
-    [self addDividerToCard:plusCard atY:cy];
-    cy += 12.0;
-
-    UILabel *angleLbl = [[UILabel alloc] initWithFrame:CGRectMake(16, cy, cardW - 32, 20)];
-    angleLbl.text = @"Направление градиента";
-    angleLbl.textColor = [UIColor whiteColor];
-    angleLbl.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    [plusCard addSubview:angleLbl];
-    cy += 26.0;
+    y = [self addColorRowAtY:y title:@"Градиент: цвет 1" target:ColorTargetGrad1];
+    y = [self addColorRowAtY:y title:@"Градиент: цвет 2" target:ColorTargetGrad2];
+    y += 4.0;
 
     self.angleSegment = [[UISegmentedControl alloc] initWithItems:@[@"Горизонталь", @"Вертикаль", @"Диагональ"]];
-    self.angleSegment.frame = CGRectMake(16, cy, cardW - 32, 32);
+    self.angleSegment.frame = CGRectMake(pad, y, cardW, 32);
     self.angleSegment.selectedSegmentIndex = [[NSUserDefaults standardUserDefaults] integerForKey:kPlusGradAngleKey];
-    if (@available(iOS 13.0, *)) {
-        self.angleSegment.selectedSegmentTintColor = ColorFromHex(@"#00B0FF");
-    }
+    self.angleSegment.selectedSegmentTintColor = ColorFromHex(@"#00B0FF");
     [self.angleSegment setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor whiteColor]} forState:UIControlStateNormal];
     [self.angleSegment addTarget:self action:@selector(angleChanged:) forControlEvents:UIControlEventValueChanged];
-    [plusCard addSubview:self.angleSegment];
-    cy += 44.0;
+    [self.mainScroll addSubview:self.angleSegment];
+    y += 48.0;
 
     CGFloat savedBlur = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [[NSUserDefaults standardUserDefaults] floatForKey:kPlusGradBlurKey];
-
-    UILabel *blurTitle = [[UILabel alloc] initWithFrame:CGRectMake(16, cy, cardW - 90, 20)];
-    blurTitle.text = @"Размытие стыка цветов";
+    UILabel *blurTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 70, 20)];
+    blurTitle.text = @"Размытие стыка градиента";
     blurTitle.textColor = [UIColor whiteColor];
     blurTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    [plusCard addSubview:blurTitle];
-
-    self.blurValueLabel = [[UILabel alloc] initWithFrame:CGRectMake(cardW - 76, cy, 60, 20)];
+    [self.mainScroll addSubview:blurTitle];
+    self.blurValueLabel = [[UILabel alloc] initWithFrame:CGRectMake(width - pad - 60, y, 60, 20)];
     self.blurValueLabel.text = [NSString stringWithFormat:@"%ld%%", lroundf(savedBlur * 100)];
     self.blurValueLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
     self.blurValueLabel.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightMedium];
     self.blurValueLabel.textAlignment = NSTextAlignmentRight;
-    [plusCard addSubview:self.blurValueLabel];
-    cy += 24.0;
+    [self.mainScroll addSubview:self.blurValueLabel];
+    y += 26.0;
 
-    self.blurSlider = [[UISlider alloc] initWithFrame:CGRectMake(16, cy, cardW - 32, 30)];
-    self.blurSlider.minimumValue = 0.0;
-    self.blurSlider.maximumValue = 1.0;
+    self.blurSlider = [[UISlider alloc] initWithFrame:CGRectMake(pad, y, cardW, 30)];
     self.blurSlider.value = savedBlur;
     self.blurSlider.minimumTrackTintColor = ColorFromHex(@"#00B0FF");
     [self.blurSlider addTarget:self action:@selector(blurChanged:) forControlEvents:UIControlEventValueChanged];
-    [plusCard addSubview:self.blurSlider];
-    cy += 40.0;
+    [self.mainScroll addSubview:self.blurSlider];
+    y += 40.0;
 
-    CGRect pFrame = plusCard.frame;
-    pFrame.size.height = cy + 6.0;
-    plusCard.frame = pFrame;
+    self.mainScroll.contentSize = CGSizeMake(width, y + 40.0);
+    [self refreshAllUIValues];
+}
 
-    self.mainScroll.contentSize = CGSizeMake(width, CGRectGetMaxY(plusCard.frame) + 40.0);
+// Кнопка с HEX-кодом, по нажатию — ручной ввод
+- (void)addHexButtonWithFrame:(CGRect)frame target:(ColorTargetType)target {
+    UIButton *hexBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    hexBtn.frame = frame;
+    hexBtn.tag = target;
+    [hexBtn addTarget:self action:@selector(promptHexForTarget:) forControlEvents:UIControlEventTouchUpInside];
+    [self.mainScroll addSubview:hexBtn];
+
+    UILabel *hexLbl = [[UILabel alloc] initWithFrame:hexBtn.bounds];
+    hexLbl.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+    hexLbl.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightSemibold];
+    hexLbl.textAlignment = NSTextAlignmentRight;
+    [hexBtn addSubview:hexLbl];
+    self.rowHexLabels[@(target)] = hexLbl;
+}
+
+// Строка: слева название, справа HEX и кружок, открывающий палитру
+- (CGFloat)addColorRowAtY:(CGFloat)y title:(NSString *)title target:(ColorTargetType)target {
+    CGFloat width = self.mainScroll.bounds.size.width;
+    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(16, y, width - 184, 52)];
+    lbl.text = title;
+    lbl.textColor = [UIColor whiteColor];
+    lbl.font = [UIFont boldSystemFontOfSize:16];
+    lbl.adjustsFontSizeToFitWidth = YES;
+    [self.mainScroll addSubview:lbl];
+
+    [self addHexButtonWithFrame:CGRectMake(width - 164, y, 84, 52) target:target];
+
+    UIButton *circle = [UIButton buttonWithType:UIButtonTypeCustom];
+    circle.frame = CGRectMake(width - 68, y, 52, 52);
+    circle.layer.cornerRadius = 26.0;
+    circle.tag = target;
+    [circle addTarget:self action:@selector(openPaletteForTarget:) forControlEvents:UIControlEventTouchUpInside];
+    [self.mainScroll addSubview:circle];
+    self.rowColorDots[@(target)] = circle;
+    return y + 64.0;
+}
+
+// Готовые цвета, затем #FE2C55, затем добавленные пользователем и кольцо «+»
+- (void)reloadAccentRow {
+    [self.accentRow.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    [self.presetButtons removeAllObjects];
+
+    NSMutableArray *hexes = [@[@"#33B5E5", @"#00D5FF", @"#866BF2", @"#E98BFF", @"#00C407", @"#FE2C55"] mutableCopy];
+    [hexes addObjectsFromArray:[[NSUserDefaults standardUserDefaults] stringArrayForKey:kAccentUserPresetsKey] ?: @[]];
+
+    CGFloat x = 16.0;
+    for (NSString *hex in hexes) {
+        UIButton *circle = [UIButton buttonWithType:UIButtonTypeCustom];
+        circle.frame = CGRectMake(x, 6, 52, 52);
+        circle.layer.cornerRadius = 26.0;
+        circle.tag = ColorTargetAccent;
+        circle.accessibilityIdentifier = hex;
+        [circle addTarget:self action:@selector(selectPreset:) forControlEvents:UIControlEventTouchUpInside];
+        [self.accentRow addSubview:circle];
+        circle.backgroundColor = ColorFromHex(hex); // после addSubview, чтобы цвет не подменился
+        [self.presetButtons addObject:circle];
+        x += 66.0;
+    }
+
+    UIButton *add = [UIButton buttonWithType:UIButtonTypeCustom];
+    add.frame = CGRectMake(x, 6, 52, 52);
+    [add addTarget:self action:@selector(addAccentPreset) forControlEvents:UIControlEventTouchUpInside];
+    [self.accentRow addSubview:add];
+
+    CAGradientLayer *rainbow = [CAGradientLayer layer];
+    rainbow.frame = add.bounds;
+    rainbow.type = kCAGradientLayerConic;
+    rainbow.startPoint = CGPointMake(0.5, 0.5);
+    rainbow.endPoint = CGPointMake(0.5, 0.0);
+    NSMutableArray *colors = [NSMutableArray array];
+    for (NSString *hex in @[@"#FF3B30", @"#FFCC00", @"#34C759", @"#00C7FF", @"#3A5BFF", @"#B03CFF", @"#FF3B30"]) {
+        [colors addObject:(__bridge id)ColorFromHex(hex).CGColor];
+    }
+    rainbow.colors = colors;
+    CAShapeLayer *ring = [CAShapeLayer layer];
+    ring.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(add.bounds, 2, 2)].CGPath;
+    ring.fillColor = [UIColor clearColor].CGColor;
+    ring.strokeColor = [UIColor blackColor].CGColor;
+    ring.lineWidth = 3.5;
+    rainbow.mask = ring;
+    [add.layer addSublayer:rainbow];
+
+    CAShapeLayer *plus = [CAShapeLayer layer];
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(17, 26)];
+    [p addLineToPoint:CGPointMake(35, 26)];
+    [p moveToPoint:CGPointMake(26, 17)];
+    [p addLineToPoint:CGPointMake(26, 35)];
+    plus.path = p.CGPath;
+    plus.strokeColor = [UIColor colorWithWhite:0.65 alpha:1.0].CGColor;
+    plus.lineWidth = 2.5;
+    plus.lineCap = kCALineCapRound;
+    [add.layer addSublayer:plus];
+
+    self.accentRow.contentSize = CGSizeMake(x + 52.0 + 16.0, 64);
+}
+
+- (void)addAccentPreset {
+    self.activeColorTarget = ColorTargetAccent;
+    self.addingAccentPreset = YES;
+    UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
+    picker.selectedColor = GetCustomAccentColor();
+    picker.supportsAlpha = NO;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+// Новый цвет попадает в ряд, когда палитру закрыли
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
+    if (!self.addingAccentPreset) return;
+    self.addingAccentPreset = NO;
+
+    NSString *hex = HexFromColor(viewController.selectedColor);
+    for (UIButton *b in self.presetButtons) {
+        if ([b.accessibilityIdentifier isEqualToString:hex]) return;
+    }
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSArray *saved = [ud stringArrayForKey:kAccentUserPresetsKey] ?: @[];
+    [ud setObject:[saved arrayByAddingObject:hex] forKey:kAccentUserPresetsKey];
+    [self reloadAccentRow];
     [self refreshAllUIValues];
 }
 
@@ -926,20 +955,25 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
         UIColor *col = ColorFromHex(hex) ?: [UIColor whiteColor];
         self.rowHexLabels[tNum].text = hex;
         self.rowColorDots[tNum].backgroundColor = col;
+        CGFloat r = 0, g = 0, bl = 0, al = 0;
+        [col getRed:&r green:&g blue:&bl alpha:&al];
+        // на светлом фоне значок палитры тёмный
+        self.rowColorDots[tNum].tintColor = (0.3 * r + 0.6 * g + 0.1 * bl > 0.7) ? [UIColor blackColor] : [UIColor whiteColor];
     }
     UIColor *accent = GetCustomAccentColor();
     self.previewSubscribe.backgroundColor = accent;
     self.previewHeart.tintColor = accent;
     for (UIButton *b in self.presetButtons) {
-        BOOL selected = [b.accessibilityIdentifier caseInsensitiveCompare:HexFromColor(accent)] == NSOrderedSame;
-        b.layer.borderWidth = selected ? 3.0 : 0.0;
-        b.layer.borderColor = [UIColor whiteColor].CGColor;
+        BOOL selected = [b.accessibilityIdentifier caseInsensitiveCompare:[self hexForTarget:(ColorTargetType)b.tag]] == NSOrderedSame;
+        // тонкая обводка, чтобы тёмные кружки было видно на чёрном
+        b.layer.borderWidth = selected ? 3.0 : 1.0;
+        b.layer.borderColor = (selected ? [UIColor whiteColor] : [UIColor colorWithWhite:0.25 alpha:1.0]).CGColor;
     }
     [self.livePlusPreview applyCurrentStyling];
 }
 
 - (void)selectPreset:(UIButton *)sender {
-    [self saveColor:ColorFromHex(sender.accessibilityIdentifier) forTarget:ColorTargetAccent];
+    [self saveColor:ColorFromHex(sender.accessibilityIdentifier) forTarget:(ColorTargetType)sender.tag];
 }
 
 - (void)togglePlusEnabled:(UISwitch *)sender {
@@ -985,6 +1019,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
 - (void)openPaletteForTarget:(UIButton *)sender {
     self.activeColorTarget = (ColorTargetType)sender.tag;
+    self.addingAccentPreset = NO;
     if (@available(iOS 14.0, *)) {
         UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
         picker.selectedColor = ColorFromHex([self hexForTarget:self.activeColorTarget]) ?: [UIColor whiteColor];
