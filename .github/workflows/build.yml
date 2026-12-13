@@ -40,6 +40,8 @@ jobs:
           mv sdks-master/iPhoneOS14.5.sdk $THEOS/sdks/
           rm -rf sdks.zip sdks-master
 
+          find $THEOS/sdks/iPhoneOS14.5.sdk -name "*.tbd" -exec sed -i 's/!tapi-tbd/--- !tapi-tbd-v3/g' {} +
+
       - name: Compile Tweak
         run: |
           export THEOS=$HOME/theos
