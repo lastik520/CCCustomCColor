@@ -19,6 +19,8 @@ static NSString *const kPlusRightColorKey      = @"CustomPlusRightHex";
 static NSString *const kAccentUserPresetsKey  = @"CustomTikTokAccentPresets";
 
 static UIColor *cachedAccentColor = nil;
+static BOOL pickerIsOpen = NO;
+static NSString *const kPlusChangedNotification = @"CustomPlusChanged";
 static NSCache *recoloredImageCache = nil;
 
 #pragma mark - Утилиты цвета и HEX
@@ -33,10 +35,14 @@ static UIColor *ColorFromHex(NSString *hexString) {
     unsigned rgbValue = 0;
     NSScanner *scanner = [NSScanner scannerWithString:clean];
     if (![scanner scanHexInt:&rgbValue]) return nil;
-    return [[UIColor alloc] initWithRed:((rgbValue & 0xFF0000) >> 16) / 255.0
-                           green:((rgbValue & 0xFF00) >> 8) / 255.0
-                            blue:(rgbValue & 0xFF) / 255.0
-                           alpha:1.0];
+    // через CGColor, чтобы перехват акцентного цвета не подменял розовый и красный
+    CGFloat comps[4] = { ((rgbValue & 0xFF0000) >> 16) / 255.0, ((rgbValue & 0xFF00) >> 8) / 255.0, (rgbValue & 0xFF) / 255.0, 1.0 };
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorRef cg = CGColorCreate(space, comps);
+    UIColor *color = [UIColor colorWithCGColor:cg];
+    CGColorRelease(cg);
+    CGColorSpaceRelease(space);
+    return color;
 }
 
 static NSString *HexFromColor(UIColor *color) {
@@ -291,6 +297,7 @@ static UIBezierPath *PlusCenterPath(void) {
     self = [super initWithFrame:frame];
     if (self) {
         self.userInteractionEnabled = NO;
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(settingsChanged) name:kPlusChangedNotification object:nil];
         self.artLayer = [CALayer layer];
         self.artLayer.anchorPoint = CGPointZero;
         self.artLayer.bounds = CGRectMake(52, 25.495, 129, 84.019);
@@ -311,6 +318,19 @@ static UIBezierPath *PlusCenterPath(void) {
         [self setupLayer:self.iconLayer path:plus clip:CGRectMake(96.25, 48.76, 38.996, 38.997)];
     }
     return self;
+}
+
+- (void)settingsChanged {
+    [self applyCurrentStyling];
+    if (IsInsideCustomSheet(self) || !self.superview) return;
+    // в таббаре: заодно прячем или возвращаем родную кнопку
+    BOOL enabled = !self.hidden;
+    for (UIView *sub in self.superview.subviews) {
+        if (sub != self) sub.alpha = enabled ? 0.0 : 1.0;
+    }
+    if ([self.superview isKindOfClass:[UIButton class]]) {
+        ((UIButton *)self.superview).imageView.alpha = enabled ? 0.0 : 1.0;
+    }
 }
 
 - (void)layoutSubviews {
@@ -544,7 +564,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.tag = 778899;
-    self.view.backgroundColor = [UIColor blackColor];
+    self.view.backgroundColor = [UIColor colorWithWhite:0.11 alpha:1.0];
     self.rowHexLabels = [NSMutableDictionary dictionary];
     self.rowColorDots = [NSMutableDictionary dictionary];
 
@@ -565,6 +585,13 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     CGFloat y = 10.0;
     CGFloat cardW = width - pad * 2;
 
+    UILabel *modName = [[UILabel alloc] initWithFrame:CGRectMake(pad, y - 4, cardW, 36)];
+    modName.text = @"SuperBitterMod";
+    modName.textColor = [UIColor whiteColor];
+    modName.font = [UIFont systemFontOfSize:30 weight:UIFontWeightHeavy];
+    [self.mainScroll addSubview:modName];
+    y += 44.0;
+
     UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 168, 32)];
     header.text = @"Акцентный цвет";
     header.textColor = [UIColor whiteColor];
@@ -583,7 +610,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
     self.presetButtons = [NSMutableArray array];
     // HEX акцентного цвета стоит в шапке, левее «Готово»
-    [self addHexButtonWithFrame:CGRectMake(width - pad - 160, 12, 84, 28) target:ColorTargetAccent];
+    [self addHexButtonWithFrame:CGRectMake(width - pad - 160, y - 40, 84, 28) target:ColorTargetAccent];
     self.accentRow = [[UIScrollView alloc] initWithFrame:CGRectMake(0, y, width, 64)];
     self.accentRow.showsHorizontalScrollIndicator = NO;
     [self.mainScroll addSubview:self.accentRow];
@@ -744,7 +771,16 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     NSMutableArray *hexes = [@[@"#33B5E5", @"#00D5FF", @"#866BF2", @"#E98BFF", @"#00C407", @"#FE2C55"] mutableCopy];
     [hexes addObjectsFromArray:[[NSUserDefaults standardUserDefaults] stringArrayForKey:kAccentUserPresetsKey] ?: @[]];
 
-    CGFloat x = 16.0;
+    UIButton *palette = [UIButton buttonWithType:UIButtonTypeSystem];
+    palette.frame = CGRectMake(16, 6, 52, 52);
+    palette.layer.cornerRadius = 15.0;
+    palette.tag = ColorTargetAccent;
+    [palette setImage:[UIImage systemImageNamed:@"paintpalette"] forState:UIControlStateNormal];
+    [palette addTarget:self action:@selector(openPaletteForTarget:) forControlEvents:UIControlEventTouchUpInside];
+    [self.accentRow addSubview:palette];
+    self.rowColorDots[@(ColorTargetAccent)] = palette;
+
+    CGFloat x = 82.0;
     for (NSString *hex in hexes) {
         UIButton *circle = [UIButton buttonWithType:UIButtonTypeCustom];
         circle.frame = CGRectMake(x, 6, 52, 52);
@@ -753,7 +789,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
         circle.accessibilityIdentifier = hex;
         [circle addTarget:self action:@selector(selectPreset:) forControlEvents:UIControlEventTouchUpInside];
         [self.accentRow addSubview:circle];
-        circle.backgroundColor = ColorFromHex(hex); // после addSubview, чтобы цвет не подменился
+        circle.layer.backgroundColor = ColorFromHex(hex).CGColor;
         [self.presetButtons addObject:circle];
         x += 66.0;
     }
@@ -799,6 +835,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 - (void)addAccentPreset {
     self.activeColorTarget = ColorTargetAccent;
     self.addingAccentPreset = YES;
+    pickerIsOpen = YES;
     UIColorPickerViewController *picker = [[UIColorPickerViewController alloc] init];
     picker.selectedColor = GetCustomAccentColor();
     picker.supportsAlpha = NO;
@@ -808,6 +845,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
 // Новый цвет попадает в ряд, когда палитру закрыли
 - (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)viewController API_AVAILABLE(ios(14.0)) {
+    pickerIsOpen = NO;
     if (!self.addingAccentPreset) return;
     self.addingAccentPreset = NO;
 
@@ -822,6 +860,11 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     [self refreshAllUIValues];
 }
 
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (!self.presentedViewController) pickerIsOpen = NO;
+}
+
 - (void)dismissSelf {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
@@ -830,7 +873,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
 - (UIView *)createCardAtY:(CGFloat)y width:(CGFloat)w height:(CGFloat)h {
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(16.0, y, w, h)];
-    card.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.10 alpha:1.0];
+    card.backgroundColor = [UIColor colorWithWhite:0.165 alpha:1.0];
     card.layer.cornerRadius = 16.0;
     return card;
 }
@@ -954,7 +997,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
         NSString *hex = [self hexForTarget:t];
         UIColor *col = ColorFromHex(hex) ?: [UIColor whiteColor];
         self.rowHexLabels[tNum].text = hex;
-        self.rowColorDots[tNum].backgroundColor = col;
+        self.rowColorDots[tNum].layer.backgroundColor = col.CGColor;
         CGFloat r = 0, g = 0, bl = 0, al = 0;
         [col getRed:&r green:&g blue:&bl alpha:&al];
         // на светлом фоне значок палитры тёмный
@@ -1025,6 +1068,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
         picker.selectedColor = ColorFromHex([self hexForTarget:self.activeColorTarget]) ?: [UIColor whiteColor];
         picker.supportsAlpha = NO;
         picker.delegate = self;
+        pickerIsOpen = YES;
         [self presentViewController:picker animated:YES completion:nil];
     }
 }
@@ -1096,6 +1140,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 }
 
 - (void)refreshAllWindows {
+    [[NSNotificationCenter defaultCenter] postNotificationName:kPlusChangedNotification object:nil];
     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
         if ([scene isKindOfClass:[UIWindowScene class]]) {
             UIWindowScene *windowScene = (UIWindowScene *)scene;
@@ -1185,14 +1230,14 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UIColor (CustomAccent)
 + (UIColor *)cc_colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
-    if (IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
+    if (!pickerIsOpen && IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
         return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
     }
     return [self cc_colorWithRed:red green:green blue:blue alpha:alpha];
 }
 
 + (UIColor *)cc_colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
-    if (IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
+    if (!pickerIsOpen && IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
         return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
     }
     return [self cc_colorWithDisplayP3Red:red green:green blue:blue alpha:alpha];
