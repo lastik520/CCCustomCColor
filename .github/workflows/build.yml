@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -15,7 +15,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot git perl curl unzip xz-utils libxml2
+          sudo apt-get install -y build-essential fakeroot git perl curl unzip xz-utils libxml2 libtinfo5
 
       - name: Setup Theos, Toolchain & SDK
         run: |
@@ -23,9 +23,9 @@ jobs:
           git clone --recursive https://github.com/theos/theos.git $THEOS
 
           mkdir -p /tmp/tc_extract
-          curl -fL https://github.com/theos/toolchains/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.xz -o toolchain.tar.xz
-          tar -xJf toolchain.tar.xz -C /tmp/tc_extract
-          rm -f toolchain.tar.xz
+          curl -fL https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma -o toolchain.tar.lzma
+          tar --lzma -xf toolchain.tar.lzma -C /tmp/tc_extract
+          rm -f toolchain.tar.lzma
 
           CLANG_BIN=$(find /tmp/tc_extract \( -type f -o -type l \) -name "clang" | head -n 1)
           TC_ROOT=$(dirname $(dirname "$CLANG_BIN"))
@@ -37,14 +37,14 @@ jobs:
           mkdir -p $THEOS/sdks
           curl -fL https://github.com/theos/sdks/archive/refs/heads/master.zip -o sdks.zip
           unzip -q sdks.zip
-          mv sdks-master/*.sdk $THEOS/sdks/
+          mv sdks-master/iPhoneOS14.5.sdk $THEOS/sdks/
           rm -rf sdks.zip sdks-master
 
       - name: Compile Tweak
         run: |
           export THEOS=$HOME/theos
           export PATH=$THEOS/toolchain/linux/iphone/bin:$PATH
-          make package FINALPACKAGE=1
+          make package FINALPACKAGE=1 TARGET=iphone:clang:14.5:14.0
 
       - name: Prepare dylib for LiveContainer
         run: |
