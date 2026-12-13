@@ -316,7 +316,8 @@ static UIBezierPath *PlusCenterPath(void) {
     CGFloat h = self.bounds.size.height;
     if (w <= 0 || h <= 0) return;
 
-    CGFloat scale = MIN(MIN(w, 44.0) / 129.0, h / 84.019);
+    // чуть меньше прежнего (было 44) и с запасом по 1.5pt сверху и снизу
+    CGFloat scale = MIN(MIN(w, 41.5) / 129.0, MAX(h - 3.0, 1.0) / 84.019);
     self.artLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
     self.artLayer.position = CGPointMake((w - 129.0 * scale) / 2.0, (h - 84.019 * scale) / 2.0);
 
@@ -527,6 +528,9 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, UILabel *> *rowHexLabels;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, UIView *> *rowColorDots;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *presetButtons;
+@property (nonatomic, strong) UILabel *previewSubscribe;
+@property (nonatomic, strong) UIImageView *previewHeart;
 @property (nonatomic, copy) void (^onSettingsChanged)(void);
 @end
 
@@ -571,16 +575,88 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     [self.mainScroll addSubview:closeBtn];
     y += 42.0;
 
-    // --- КАРТОЧКА 1: АКЦЕНТНЫЙ ЦВЕТ ---
-    UIView *accentCard = [self createCardAtY:y width:cardW height:78];
-    [self.mainScroll addSubview:accentCard];
+    // --- АКЦЕНТНЫЙ ЦВЕТ (как в меню до кнопки Плюс) ---
+    UILabel *accTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 100, 26)];
+    accTitle.text = @"Акцентный цвет";
+    accTitle.textColor = [UIColor whiteColor];
+    accTitle.font = [UIFont boldSystemFontOfSize:20];
+    [self.mainScroll addSubview:accTitle];
 
-    [self addColorRowToCard:accentCard
-                        atY:10
-                      title:@"Accent color"
-                   subtitle:@"Лайки, мини-лайк автора и кнопки"
-                     target:ColorTargetAccent];
-    y += 90.0;
+    UIButton *accHexBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    accHexBtn.frame = CGRectMake(width - pad - 90, y, 90, 26);
+    accHexBtn.tag = ColorTargetAccent;
+    [accHexBtn addTarget:self action:@selector(promptHexForTarget:) forControlEvents:UIControlEventTouchUpInside];
+    [self.mainScroll addSubview:accHexBtn];
+
+    UILabel *accHex = [[UILabel alloc] initWithFrame:accHexBtn.bounds];
+    accHex.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+    accHex.font = [UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
+    accHex.textAlignment = NSTextAlignmentRight;
+    [accHexBtn addSubview:accHex];
+    self.rowHexLabels[@(ColorTargetAccent)] = accHex;
+    y += 38.0;
+
+    UIScrollView *swatches = [[UIScrollView alloc] initWithFrame:CGRectMake(0, y, width, 64)];
+    swatches.showsHorizontalScrollIndicator = NO;
+    [self.mainScroll addSubview:swatches];
+
+    UIButton *palette = [UIButton buttonWithType:UIButtonTypeSystem];
+    palette.frame = CGRectMake(pad, 6, 52, 52);
+    palette.layer.cornerRadius = 15.0;
+    palette.tag = ColorTargetAccent;
+    palette.tintColor = [UIColor whiteColor];
+    [palette setImage:[UIImage systemImageNamed:@"paintpalette"] forState:UIControlStateNormal];
+    [palette addTarget:self action:@selector(openPaletteForTarget:) forControlEvents:UIControlEventTouchUpInside];
+    [swatches addSubview:palette];
+    self.rowColorDots[@(ColorTargetAccent)] = palette;
+
+    self.presetButtons = [NSMutableArray array];
+    CGFloat curX = pad + 66.0;
+    for (NSString *hex in @[@"#33B5E5", @"#00D5FF", @"#866BF2", @"#E98BFF", @"#00C407", @"#00E676", @"#FE2C55"]) {
+        UIButton *circle = [UIButton buttonWithType:UIButtonTypeCustom];
+        circle.frame = CGRectMake(curX, 6, 52, 52);
+        circle.layer.cornerRadius = 26.0;
+        circle.accessibilityIdentifier = hex;
+        [circle addTarget:self action:@selector(selectPreset:) forControlEvents:UIControlEventTouchUpInside];
+        [swatches addSubview:circle];
+        circle.backgroundColor = ColorFromHex(hex); // после addSubview, чтобы цвет не подменился
+        [self.presetButtons addObject:circle];
+        curX += 66.0;
+    }
+    swatches.contentSize = CGSizeMake(curX - 14.0 + pad, 64);
+    y += 68.0;
+
+    UILabel *desc = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 42)];
+    desc.text = @"Заменяет розовый акцент TikTok в лайках, кнопках и вкладках. Обычные иконки и огоньки остаются без изменений.";
+    desc.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    desc.font = [UIFont systemFontOfSize:13.5];
+    desc.numberOfLines = 0;
+    [self.mainScroll addSubview:desc];
+    y += 48.0;
+
+    UIView *accPreview = [self createCardAtY:y width:cardW height:86];
+    [self.mainScroll addSubview:accPreview];
+
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, 10, 200, 18)];
+    hint.text = @"Предпросмотр в интерфейсе";
+    hint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    hint.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    [accPreview addSubview:hint];
+
+    self.previewSubscribe = [[UILabel alloc] initWithFrame:CGRectMake(16, 36, 134, 36)];
+    self.previewSubscribe.text = @"Подписаться";
+    self.previewSubscribe.textColor = [UIColor whiteColor];
+    self.previewSubscribe.font = [UIFont boldSystemFontOfSize:14];
+    self.previewSubscribe.textAlignment = NSTextAlignmentCenter;
+    self.previewSubscribe.layer.cornerRadius = 8.0;
+    self.previewSubscribe.clipsToBounds = YES;
+    [accPreview addSubview:self.previewSubscribe];
+
+    self.previewHeart = [[UIImageView alloc] initWithFrame:CGRectMake(cardW - 54, 34, 38, 38)];
+    self.previewHeart.contentMode = UIViewContentModeScaleAspectFit;
+    self.previewHeart.image = [UIImage systemImageNamed:@"heart.fill"];
+    [accPreview addSubview:self.previewHeart];
+    y += 100.0;
 
     // --- СЕКЦИЯ: КНОПКА ПЛЮС ---
     UILabel *plusSectionTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad + 4, y, cardW, 22)];
@@ -851,7 +927,19 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
         self.rowHexLabels[tNum].text = hex;
         self.rowColorDots[tNum].backgroundColor = col;
     }
+    UIColor *accent = GetCustomAccentColor();
+    self.previewSubscribe.backgroundColor = accent;
+    self.previewHeart.tintColor = accent;
+    for (UIButton *b in self.presetButtons) {
+        BOOL selected = [b.accessibilityIdentifier caseInsensitiveCompare:HexFromColor(accent)] == NSOrderedSame;
+        b.layer.borderWidth = selected ? 3.0 : 0.0;
+        b.layer.borderColor = [UIColor whiteColor].CGColor;
+    }
     [self.livePlusPreview applyCurrentStyling];
+}
+
+- (void)selectPreset:(UIButton *)sender {
+    [self saveColor:ColorFromHex(sender.accessibilityIdentifier) forTarget:ColorTargetAccent];
 }
 
 - (void)togglePlusEnabled:(UISwitch *)sender {
