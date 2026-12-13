@@ -125,6 +125,7 @@ static BOOL IsStreakCountView(UIView *view) {
     return NO;
 }
 
+// Включает маленькие сердечки лайка автора в комментариях
 static BOOL IsLikelyLikeHeartView(UIView *view) {
     UIView *curr = view;
     for (int depth = 0; depth < 7 && curr != nil; depth++) {
@@ -141,6 +142,7 @@ static BOOL IsLikelyLikeHeartView(UIView *view) {
     return NO;
 }
 
+// Поддержка иконок от 6x6 px (лайк автора в комментах) до 64x64 px
 static UIImage *RecolorLikeHeartOnly(UIImage *image) {
     if (!image || image.size.width < 6 || image.size.height < 6 || image.size.width > 64 || image.size.height > 64) {
         return image;
@@ -226,7 +228,7 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
     return image;
 }
 
-#pragma mark - Кастомная векторная кнопка Плюс
+#pragma mark - Кастомная векторная кнопка Плюс (точная копия без полосок сверху)
 
 @interface CustomTikTokPlusOverlay : UIView
 @property (nonatomic, strong) UIView *leftBracketView;
@@ -367,8 +369,8 @@ static void SetupCustomPlusOnButton(UIView *btnView) {
     if (!btnView) return;
     CustomTikTokPlusOverlay *overlay = (CustomTikTokPlusOverlay *)[btnView viewWithTag:889911];
     BOOL enabled = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusCustomEnabledKey] == nil)
-                   ? YES
-                   : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
+        ? YES
+        : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
 
     for (UIView *sub in btnView.subviews) {
         if (sub.tag != 889911) {
@@ -495,7 +497,7 @@ static void RefreshViewHierarchy(UIView *view) {
     }
 }
 
-#pragma mark - Единое меню настроек
+#pragma mark - Единое меню настроек в стиле TikTokModCloud (вертикальный список + живой предпросмотр)
 
 typedef NS_ENUM(NSInteger, ColorTargetType) {
     ColorTargetAccent = 0,
@@ -548,14 +550,22 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     CGFloat y = 10.0;
     CGFloat cardW = width - pad * 2;
 
-    UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 32)];
+    UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 80, 32)];
     header.text = @"Appearance";
     header.textColor = [UIColor whiteColor];
     header.font = [UIFont boldSystemFontOfSize:26];
     [self.mainScroll addSubview:header];
+
+    UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    closeBtn.frame = CGRectMake(width - pad - 70, y + 2, 70, 28);
+    [closeBtn setTitle:@"Готово" forState:UIControlStateNormal];
+    [closeBtn setTitleColor:ColorFromHex(@"#00B0FF") forState:UIControlStateNormal];
+    closeBtn.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [closeBtn addTarget:self action:@selector(dismissSelf) forControlEvents:UIControlEventTouchUpInside];
+    [self.mainScroll addSubview:closeBtn];
     y += 42.0;
 
-    // КАРТОЧКА 1: АКЦЕНТНЫЙ ЦВЕТ
+    // --- КАРТОЧКА 1: АКЦЕНТНЫЙ ЦВЕТ ---
     UIView *accentCard = [self createCardAtY:y width:cardW height:78];
     [self.mainScroll addSubview:accentCard];
 
@@ -564,9 +574,9 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
                       title:@"Accent color"
                    subtitle:@"Лайки, мини-лайк автора и кнопки"
                      target:ColorTargetAccent];
-    y += 92.0;
+    y += 90.0;
 
-    // СЕКЦИЯ: КНОПКА ПЛЮС
+    // --- СЕКЦИЯ: КНОПКА ПЛЮС ---
     UILabel *plusSectionTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad + 4, y, cardW, 22)];
     plusSectionTitle.text = @"Кнопка Плюс (+) и Градиент";
     plusSectionTitle.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
@@ -694,6 +704,10 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
     self.mainScroll.contentSize = CGSizeMake(width, CGRectGetMaxY(plusCard.frame) + 40.0);
     [self refreshAllUIValues];
+}
+
+- (void)dismissSelf {
+    [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 #pragma mark - Построители элементов вертикального списка
@@ -1004,16 +1018,8 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
         [weakSelf refreshAllWindows];
     };
 
-    if (@available(iOS 15.0, *)) {
-        UISheetPresentationController *sheet = sheetVC.sheetPresentationController;
-        if (sheet) {
-            sheet.detents = @[
-                [UISheetPresentationControllerDetent mediumDetent],
-                [UISheetPresentationControllerDetent largeDetent]
-            ];
-            sheet.prefersGrabberVisible = NO;
-            sheet.preferredCornerRadius = 24.0;
-        }
+    if (@available(iOS 13.0, *)) {
+        sheetVC.modalPresentationStyle = UIModalPresentationPageSheet;
     }
 
     [rootVC presentViewController:sheetVC animated:YES completion:nil];
