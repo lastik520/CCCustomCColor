@@ -37,16 +37,14 @@ jobs:
           mkdir -p $THEOS/sdks
           curl -fL https://github.com/theos/sdks/archive/refs/heads/master.zip -o sdks.zip
           unzip -q sdks.zip
-          mv sdks-master/iPhoneOS14.5.sdk $THEOS/sdks/
+          mv sdks-master/iPhoneOS13.7.sdk $THEOS/sdks/
           rm -rf sdks.zip sdks-master
-
-          find $THEOS/sdks/iPhoneOS14.5.sdk -name "*.tbd" -exec sed -i 's/!tapi-tbd/--- !tapi-tbd-v3/g' {} +
 
       - name: Compile Tweak
         run: |
           export THEOS=$HOME/theos
           export PATH=$THEOS/toolchain/linux/iphone/bin:$PATH
-          make package FINALPACKAGE=1 TARGET=iphone:clang:14.5:14.0
+          make package FINALPACKAGE=1 TARGET=iphone:clang:13.7:13.0
 
       - name: Prepare dylib for LiveContainer
         run: |
