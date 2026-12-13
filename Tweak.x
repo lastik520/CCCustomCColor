@@ -22,6 +22,8 @@ static UIColor *cachedAccentColor = nil;
 static BOOL pickerIsOpen = NO;
 static NSString *const kPlusChangedNotification = @"CustomPlusChanged";
 static NSCache *recoloredImageCache = nil;
+// метка слоёв мода: внутрь них перекраска акцентом не заходит
+static NSString *const kModLayerName = @"SuperBitterModLayer";
 
 #pragma mark - Утилиты цвета и HEX
 
@@ -271,6 +273,9 @@ static UIBezierPath *PlusCenterPath(void) {
     return p;
 }
 
+static BOOL IsTikTokPlusButton(UIView *view);
+static void SetupCustomPlusOnButton(UIView *btnView);
+
 @interface CustomTikTokPlusOverlay : UIView
 @property (nonatomic, strong) CALayer *artLayer;
 @property (nonatomic, strong) CALayer *leftLayer;
@@ -297,6 +302,7 @@ static UIBezierPath *PlusCenterPath(void) {
     self = [super initWithFrame:frame];
     if (self) {
         self.userInteractionEnabled = NO;
+        self.layer.name = kModLayerName;
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(settingsChanged) name:kPlusChangedNotification object:nil];
         self.artLayer = [CALayer layer];
         self.artLayer.anchorPoint = CGPointZero;
@@ -321,15 +327,11 @@ static UIBezierPath *PlusCenterPath(void) {
 }
 
 - (void)settingsChanged {
-    [self applyCurrentStyling];
-    if (IsInsideCustomSheet(self) || !self.superview) return;
-    // в таббаре: заодно прячем или возвращаем родную кнопку
-    BOOL enabled = !self.hidden;
-    for (UIView *sub in self.superview.subviews) {
-        if (sub != self) sub.alpha = enabled ? 0.0 : 1.0;
-    }
-    if ([self.superview isKindOfClass:[UIButton class]]) {
-        ((UIButton *)self.superview).imageView.alpha = enabled ? 0.0 : 1.0;
+    // в таббаре переустанавливаем кнопку целиком, в меню просто перекрашиваем
+    if (self.superview && IsTikTokPlusButton(self.superview)) {
+        SetupCustomPlusOnButton(self.superview);
+    } else {
+        [self applyCurrentStyling];
     }
 }
 
@@ -396,27 +398,32 @@ static BOOL IsTikTokPlusButton(UIView *view) {
 
 static void SetupCustomPlusOnButton(UIView *btnView) {
     if (!btnView) return;
-    CustomTikTokPlusOverlay *overlay = (CustomTikTokPlusOverlay *)[btnView viewWithTag:889911];
+    // если кнопка вложена в другую такую же, рисуем только на внешней, иначе они прячут друг друга
+    for (UIView *parent = btnView.superview; parent; parent = parent.superview) {
+        if (IsTikTokPlusButton(parent)) return;
+    }
+
+    CustomTikTokPlusOverlay *overlay = nil;
+    for (UIView *sub in btnView.subviews) {
+        if ([sub isKindOfClass:[CustomTikTokPlusOverlay class]]) overlay = (CustomTikTokPlusOverlay *)sub;
+    }
     BOOL enabled = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusCustomEnabledKey] == nil)
         ? YES
         : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
 
-    for (UIView *sub in btnView.subviews) {
-        if (sub.tag != 889911) {
-            sub.alpha = enabled ? 0.0 : 1.0;
-        }
-    }
     if ([btnView isKindOfClass:[UIButton class]]) {
-        UIButton *b = (UIButton *)btnView;
-        b.imageView.alpha = enabled ? 0.0 : 1.0;
+        ((UIButton *)btnView).imageView.alpha = enabled ? 0.0 : 1.0;
     }
-
     if (!overlay) {
         overlay = [[CustomTikTokPlusOverlay alloc] initWithFrame:btnView.bounds];
-        overlay.tag = 889911;
         overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [btnView addSubview:overlay];
     }
+    for (UIView *sub in btnView.subviews) {
+        if (sub != overlay) sub.alpha = enabled ? 0.0 : 1.0;
+    }
+    if (btnView.subviews.lastObject != overlay) [btnView bringSubviewToFront:overlay];
+    overlay.alpha = 1.0;
     overlay.frame = btnView.bounds;
     [overlay applyCurrentStyling];
 
@@ -431,7 +438,7 @@ static void SetupCustomPlusOnButton(UIView *btnView) {
 #pragma mark - Обновление всей иерархии окон
 
 static void RefreshLayerHierarchy(CALayer *layer) {
-    if (!layer) return;
+    if (!layer || [layer.name isEqualToString:kModLayerName]) return;
     if (IsTikTokBrandCGColor(layer.backgroundColor)) {
         CGFloat a = CGColorGetAlpha(layer.backgroundColor);
         layer.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:a].CGColor;
@@ -564,6 +571,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.tag = 778899;
+    self.view.layer.name = kModLayerName;
     self.view.backgroundColor = [UIColor colorWithWhite:0.11 alpha:1.0];
     self.rowHexLabels = [NSMutableDictionary dictionary];
     self.rowColorDots = [NSMutableDictionary dictionary];
