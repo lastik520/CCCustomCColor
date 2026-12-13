@@ -27,13 +27,13 @@ jobs:
           tar --lzma -xf toolchain.tar.lzma -C /tmp/tc_extract
           rm -f toolchain.tar.lzma
 
-          CLANG_BIN=$(find /tmp/tc_extract -type f -name "clang" | head -n 1)
+          CLANG_BIN=$(find /tmp/tc_extract \( -type f -o -type l \) -name "clang" | head -n 1)
           echo "Found clang at: $CLANG_BIN"
           TC_ROOT=$(dirname $(dirname "$CLANG_BIN"))
           echo "Toolchain root: $TC_ROOT"
 
           mkdir -p $THEOS/toolchain/linux/iphone
-          cp -r "$TC_ROOT"/* $THEOS/toolchain/linux/iphone/
+          cp -a "$TC_ROOT"/. $THEOS/toolchain/linux/iphone/
           rm -rf /tmp/tc_extract
           ls -la $THEOS/toolchain/linux/iphone/bin/clang
 
