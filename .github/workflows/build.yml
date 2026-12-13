@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -15,7 +15,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot git perl curl unzip xz-utils libxml2 libtinfo5
+          sudo apt-get install -y build-essential fakeroot git perl curl unzip xz-utils libxml2 libtinfo6
 
       - name: Setup Theos, Toolchain & SDK
         run: |
@@ -23,7 +23,7 @@ jobs:
           git clone --recursive https://github.com/theos/theos.git $THEOS
 
           mkdir -p /tmp/tc_extract
-          curl -fL https://github.com/sbingner/llvm-project/releases/download/v10.0.0-1/linux-ios-arm64e-clang-toolchain.tar.lzma -o toolchain.tar.lzma
+          curl -fL https://github.com/theos/toolchains/releases/latest/download/linux-ios-arm64e-clang-toolchain.tar.lzma -o toolchain.tar.lzma
           tar --lzma -xf toolchain.tar.lzma -C /tmp/tc_extract
           rm -f toolchain.tar.lzma
 
