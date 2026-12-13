@@ -15,9 +15,10 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot git perl curl unzip xz-utils libxml2 libtinfo6
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
-          sudo ldconfig
+          sudo apt-get install -y build-essential fakeroot git perl curl unzip xz-utils libxml2
+          curl -fL http://archive.ubuntu.com/ubuntu/pool/universe/n/ncurses/libtinfo5_6.3-2ubuntu0.1_amd64.deb -o libtinfo5.deb
+          sudo dpkg -i libtinfo5.deb
+          rm -f libtinfo5.deb
 
       - name: Setup Theos, Toolchain & SDK
         run: |
