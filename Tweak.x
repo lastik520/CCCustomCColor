@@ -251,21 +251,6 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
 #pragma mark - Кастомная векторная кнопка Плюс (точная копия без полосок сверху)
 
 // Контуры взяты из icon_no_edge_cropped.svg (viewBox: 52 25.495 129 84.019)
-static UIBezierPath *PlusOuterPath(void) {
-    UIBezierPath *p = [UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(76.305, 25.495)];
-    [p addLineToPoint:CGPointMake(156.695, 25.495)];
-    [p addCurveToPoint:CGPointMake(181, 49.803) controlPoint1:CGPointMake(170.136, 25.495) controlPoint2:CGPointMake(181, 36.361)];
-    [p addLineToPoint:CGPointMake(181, 85.206)];
-    [p addCurveToPoint:CGPointMake(156.695, 109.514) controlPoint1:CGPointMake(181, 98.648) controlPoint2:CGPointMake(170.136, 109.514)];
-    [p addLineToPoint:CGPointMake(76.305, 109.514)];
-    [p addCurveToPoint:CGPointMake(52, 85.206) controlPoint1:CGPointMake(62.864, 109.514) controlPoint2:CGPointMake(52, 98.648)];
-    [p addLineToPoint:CGPointMake(52, 49.803)];
-    [p addCurveToPoint:CGPointMake(76.305, 25.495) controlPoint1:CGPointMake(52, 36.361) controlPoint2:CGPointMake(62.864, 25.495)];
-    [p closePath];
-    return p;
-}
-
 static UIBezierPath *PlusCenterPath(void) {
     UIBezierPath *p = [UIBezierPath bezierPath];
     [p moveToPoint:CGPointMake(88.678, 25.495)];
@@ -302,11 +287,77 @@ static UIBezierPath *Plus2Path(CGFloat l, CGFloat r, CGFloat t, CGFloat flatL, C
     return p;
 }
 
+// скобки — ровно видимая часть кнопки, под середину не заходят
+static UIBezierPath *PlusLeftPath(void) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(88.678, 25.495)];
+    [p addLineToPoint:CGPointMake(76.305, 25.495)];
+    [p addCurveToPoint:CGPointMake(52, 49.803) controlPoint1:CGPointMake(62.864, 25.495) controlPoint2:CGPointMake(52, 36.361)];
+    [p addLineToPoint:CGPointMake(52, 85.206)];
+    [p addCurveToPoint:CGPointMake(76.305, 109.514) controlPoint1:CGPointMake(52, 98.648) controlPoint2:CGPointMake(62.864, 109.514)];
+    [p addLineToPoint:CGPointMake(88.678, 109.514)];
+    [p addCurveToPoint:CGPointMake(62.518, 83.172) controlPoint1:CGPointMake(72.511, 109.514) controlPoint2:CGPointMake(62.518, 99.451)];
+    [p addLineToPoint:CGPointMake(62.518, 51.837)];
+    [p addCurveToPoint:CGPointMake(88.678, 25.495) controlPoint1:CGPointMake(62.518, 35.558) controlPoint2:CGPointMake(72.511, 25.495)];
+    [p closePath];
+    return p;
+}
+
+static UIBezierPath *PlusRightPath(void) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(144.322, 25.495)];
+    [p addLineToPoint:CGPointMake(156.695, 25.495)];
+    [p addCurveToPoint:CGPointMake(181.0, 49.803) controlPoint1:CGPointMake(170.136, 25.495) controlPoint2:CGPointMake(181.0, 36.361)];
+    [p addLineToPoint:CGPointMake(181.0, 85.206)];
+    [p addCurveToPoint:CGPointMake(156.695, 109.514) controlPoint1:CGPointMake(181.0, 98.648) controlPoint2:CGPointMake(170.136, 109.514)];
+    [p addLineToPoint:CGPointMake(144.322, 109.514)];
+    [p addCurveToPoint:CGPointMake(170.482, 83.172) controlPoint1:CGPointMake(160.489, 109.514) controlPoint2:CGPointMake(170.482, 99.451)];
+    [p addLineToPoint:CGPointMake(170.482, 51.837)];
+    [p addCurveToPoint:CGPointMake(144.322, 25.495) controlPoint1:CGPointMake(170.482, 35.558) controlPoint2:CGPointMake(160.489, 25.495)];
+    [p closePath];
+    return p;
+}
+
+static UIBezierPath *Plus2LeftPath(void) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(340, 63)];
+    [p addLineToPoint:CGPointMake(285, 65)];
+    [p addCurveToPoint:CGPointMake(70, 270) controlPoint1:CGPointMake(153.8, 65) controlPoint2:CGPointMake(70, 150)];
+    [p addLineToPoint:CGPointMake(70, 355)];
+    [p addCurveToPoint:CGPointMake(285, 560) controlPoint1:CGPointMake(70, 475) controlPoint2:CGPointMake(153.8, 560)];
+    [p addLineToPoint:CGPointMake(340, 560)];
+    [p addCurveToPoint:CGPointMake(142, 355) controlPoint1:CGPointMake(219.2, 560) controlPoint2:CGPointMake(142, 475)];
+    [p addLineToPoint:CGPointMake(142, 270)];
+    [p addCurveToPoint:CGPointMake(340, 63) controlPoint1:CGPointMake(142, 150) controlPoint2:CGPointMake(219.2, 63)];
+    [p closePath];
+    return p;
+}
+
+static UIBezierPath *Plus2RightPath(void) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(572, 63)];
+    [p addLineToPoint:CGPointMake(627, 65)];
+    [p addCurveToPoint:CGPointMake(842, 270) controlPoint1:CGPointMake(758.2, 65) controlPoint2:CGPointMake(842, 150)];
+    [p addLineToPoint:CGPointMake(842, 355)];
+    [p addCurveToPoint:CGPointMake(627, 560) controlPoint1:CGPointMake(842, 475) controlPoint2:CGPointMake(758.2, 560)];
+    [p addLineToPoint:CGPointMake(572, 560)];
+    [p addCurveToPoint:CGPointMake(770, 355) controlPoint1:CGPointMake(692.8, 560) controlPoint2:CGPointMake(770, 475)];
+    [p addLineToPoint:CGPointMake(770, 270)];
+    [p addCurveToPoint:CGPointMake(572, 63) controlPoint1:CGPointMake(770, 150) controlPoint2:CGPointMake(692.8, 63)];
+    [p closePath];
+    return p;
+}
+
+// после swizzle этот метод вызывает оригинальный setFillColor:, без подмены цвета
+@interface CAShapeLayer (CustomAccent)
+- (void)cc_setFillColor:(CGColorRef)color;
+@end
+
 @interface CustomTikTokPlusOverlay : UIView
 @property (nonatomic, strong) CALayer *artLayer;
-@property (nonatomic, strong) CALayer *leftLayer;
-@property (nonatomic, strong) CALayer *rightLayer;
-@property (nonatomic, strong) CAGradientLayer *centerLayer;
+@property (nonatomic, strong) CAShapeLayer *leftLayer;
+@property (nonatomic, strong) CAShapeLayer *rightLayer;
+@property (nonatomic, strong) CAShapeLayer *centerLayer;
 @property (nonatomic, strong) CAGradientLayer *iconLayer;
 @property (nonatomic, assign) BOOL secondDesign;
 - (void)applyCurrentStyling;
@@ -344,34 +395,34 @@ static UIBezierPath *Plus2Path(CGFloat l, CGFloat r, CGFloat t, CGFloat flatL, C
     [self.artLayer.sublayers.copy makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
     self.artLayer.bounds = self.secondDesign ? CGRectMake(70, 63, 773, 497) : CGRectMake(52, 25.495, 129, 84.019);
 
-    self.leftLayer = [CALayer layer];
-    self.rightLayer = [CALayer layer];
-    self.centerLayer = [CAGradientLayer layer];
+    self.leftLayer = [CAShapeLayer layer];
+    self.rightLayer = [CAShapeLayer layer];
+    self.centerLayer = [CAShapeLayer layer];
     self.iconLayer = [CAGradientLayer layer];
 
-    UIBezierPath *outer, *center, *plus;
-    CGRect leftClip, rightClip, plusBox;
+    UIBezierPath *plus;
+    CGRect plusBox;
     if (self.secondDesign) {
-        outer = Plus2Path(70, 843, 65, 285, 628);
-        center = Plus2Path(142, 770, 63, 340, 570);
-        leftClip = CGRectMake(70, 63, 386, 497);
-        rightClip = CGRectMake(456, 63, 387, 497);
-        plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(341.5, 295.8, 228, 36.4) cornerRadius:18];
-        [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(436.5, 200, 38, 228) cornerRadius:18]];
-        plusBox = CGRectMake(341.5, 200, 228, 228);
+        self.leftLayer.path = Plus2LeftPath().CGPath;
+        self.rightLayer.path = Plus2RightPath().CGPath;
+        self.centerLayer.path = Plus2Path(142, 770, 63, 340, 570).CGPath;
+        plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(329.5, 294, 252, 40) cornerRadius:20];
+        [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(435.5, 188, 40, 252) cornerRadius:20]];
+        plusBox = CGRectMake(329.5, 188, 252, 252);
     } else {
-        outer = PlusOuterPath();
-        center = PlusCenterPath();
-        leftClip = CGRectMake(0, 0, 116.5, 147);
-        rightClip = CGRectMake(116.5, 0, 117.5, 147);
+        self.leftLayer.path = PlusLeftPath().CGPath;
+        self.rightLayer.path = PlusRightPath().CGPath;
+        self.centerLayer.path = PlusCenterPath().CGPath;
         plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(96.25, 64.519, 38.996, 7.471) cornerRadius:1.453];
         [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(111.997, 48.76, 7.498, 38.997) cornerRadius:1.474]];
         plusBox = CGRectMake(96.25, 48.76, 38.996, 38.997);
     }
-    [self setupLayer:self.leftLayer path:outer clip:leftClip];
-    [self setupLayer:self.rightLayer path:outer clip:rightClip];
-    [self setupLayer:self.centerLayer path:center clip:CGRectNull];
-    [self setupLayer:self.iconLayer path:plus clip:plusBox];
+    // shape-слои не обрезаются по рамке, поэтому края остаются гладкими
+    [self.artLayer addSublayer:self.leftLayer];
+    [self.artLayer addSublayer:self.rightLayer];
+    [self.artLayer addSublayer:self.centerLayer];
+    // рамка плюсика с запасом, чтобы его края тоже не срезались
+    [self setupLayer:self.iconLayer path:plus clip:CGRectInset(plusBox, -2, -2)];
 }
 
 - (void)settingsChanged {
@@ -390,7 +441,8 @@ static UIBezierPath *Plus2Path(CGFloat l, CGFloat r, CGFloat t, CGFloat flatL, C
     if (w <= 0 || h <= 0) return;
 
     CGSize art = self.artLayer.bounds.size;
-    CGFloat scale = MIN(MIN(w, 43.0) / art.width, h / art.height);
+    CGFloat maxWidth = self.secondDesign ? 47.0 : 43.0;
+    CGFloat scale = MIN(maxWidth / art.width, MAX(h, 31.0) / art.height);
     self.artLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
     self.artLayer.position = CGPointMake((w - art.width * scale) / 2.0, (h - art.height * scale) / 2.0);
 
@@ -412,9 +464,9 @@ static UIBezierPath *Plus2Path(CGFloat l, CGFloat r, CGFloat t, CGFloat flatL, C
     UIColor *rightColor  = ColorFromHex(GetSavedHex(PlusKey(kPlusRightColorKey), @"#FA2D6C")) ?: ColorFromHex(@"#FA2D6C");
     UIColor *iconColor   = ColorFromHex(GetSavedHex(PlusKey(kPlusIconColorKey), @"#161823")) ?: [UIColor blackColor];
 
-    self.leftLayer.backgroundColor = leftColor.CGColor;
-    self.rightLayer.backgroundColor = rightColor.CGColor;
-    self.centerLayer.backgroundColor = centerColor.CGColor;
+    [self.leftLayer cc_setFillColor:leftColor.CGColor];
+    [self.rightLayer cc_setFillColor:rightColor.CGColor];
+    [self.centerLayer cc_setFillColor:centerColor.CGColor];
 
     // градиент только на самом плюсике
     if (![ud boolForKey:PlusKey(kPlusGradEnabledKey)]) {
