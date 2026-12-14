@@ -8,11 +8,13 @@ static NSString *const kPlusCustomEnabledKey   = @"CustomPlusEnabled";
 static NSString *const kPlusCenterColorKey     = @"CustomPlusCenterHex";
 static NSString *const kPlusIconColorKey       = @"CustomPlusIconHex";
 static NSString *const kPlusGradEnabledKey     = @"CustomPlusGradEnabled";
-static NSString *const kPlusGradColor1Key      = @"CustomPlusGradColor1";
-static NSString *const kPlusGradColor2Key      = @"CustomPlusGradColor2";
+static NSString *const kPlusGradColor1Key      = @"CustomPlusGrad3First";
+static NSString *const kPlusGradColor2Key      = @"CustomPlusGrad3Middle";
+static NSString *const kPlusGradColor3Key      = @"CustomPlusGrad3Last";
 static NSString *const kPlusGradAngleKey       = @"CustomPlusGradAngle"; // 0: Горизонталь, 1: Вертикаль, 2: Диагональ
 static NSString *const kPlusGradBlurKey        = @"CustomPlusGradBlur";  // 0.0 ... 1.0
 
+static NSString *const kPlusStyle2Key          = @"CustomPlusStyle2";
 static NSString *const kPlusLeftColorKey       = @"CustomPlusLeftHex";
 static NSString *const kPlusRightColorKey      = @"CustomPlusRightHex";
 
@@ -26,6 +28,12 @@ static NSCache *recoloredImageCache = nil;
 static NSString *const kModLayerName = @"SuperBitterModLayer";
 
 #pragma mark - Утилиты цвета и HEX
+
+// ключ настройки для того дизайна, который сейчас включён
+static NSString *PlusKey(NSString *key) {
+    BOOL second = [[NSUserDefaults standardUserDefaults] boolForKey:kPlusStyle2Key];
+    return second ? [key stringByAppendingString:@"_2"] : key;
+}
 
 static UIColor *ColorFromHex(NSString *hexString) {
     if (!hexString || hexString.length == 0) return nil;
@@ -276,12 +284,31 @@ static UIBezierPath *PlusCenterPath(void) {
 static BOOL IsTikTokPlusButton(UIView *view);
 static void SetupCustomPlusOnButton(UIView *btnView);
 
+// Второй дизайн: векторная копия присланной кнопки (рамка: 70 63 773 497)
+static UIBezierPath *Plus2Path(CGFloat l, CGFloat r, CGFloat t, CGFloat flatL, CGFloat flatR) {
+    CGFloat mid = l + r;  // контур симметричен по горизонтали
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(flatL, t)];
+    [p addLineToPoint:CGPointMake(flatR, t)];
+    CGFloat d = flatL - l;
+    [p addCurveToPoint:CGPointMake(r, 270) controlPoint1:CGPointMake(flatR + d * 0.61, t) controlPoint2:CGPointMake(r, 150)];
+    [p addLineToPoint:CGPointMake(r, 355)];
+    [p addCurveToPoint:CGPointMake(flatR, 560) controlPoint1:CGPointMake(r, 475) controlPoint2:CGPointMake(flatR + d * 0.61, 560)];
+    [p addLineToPoint:CGPointMake(flatL, 560)];
+    [p addCurveToPoint:CGPointMake(mid - r, 355) controlPoint1:CGPointMake(flatL - d * 0.61, 560) controlPoint2:CGPointMake(l, 475)];
+    [p addLineToPoint:CGPointMake(l, 270)];
+    [p addCurveToPoint:CGPointMake(flatL, t) controlPoint1:CGPointMake(l, 150) controlPoint2:CGPointMake(flatL - d * 0.61, t)];
+    [p closePath];
+    return p;
+}
+
 @interface CustomTikTokPlusOverlay : UIView
 @property (nonatomic, strong) CALayer *artLayer;
 @property (nonatomic, strong) CALayer *leftLayer;
 @property (nonatomic, strong) CALayer *rightLayer;
 @property (nonatomic, strong) CAGradientLayer *centerLayer;
 @property (nonatomic, strong) CAGradientLayer *iconLayer;
+@property (nonatomic, assign) BOOL secondDesign;
 - (void)applyCurrentStyling;
 @end
 
@@ -289,7 +316,7 @@ static void SetupCustomPlusOnButton(UIView *btnView);
 
 // Слой-заливка, обрезанный по контуру. Всё в координатах SVG.
 - (void)setupLayer:(CALayer *)layer path:(UIBezierPath *)path clip:(CGRect)clip {
-    CGRect box = CGRectMake(52, 25.495, 129, 84.019);
+    CGRect box = self.artLayer.bounds;
     layer.frame = CGRectIsNull(clip) ? box : CGRectIntersection(box, clip);
     layer.bounds = (CGRect){layer.frame.origin, layer.frame.size};
     CAShapeLayer *mask = [CAShapeLayer layer];
@@ -306,24 +333,45 @@ static void SetupCustomPlusOnButton(UIView *btnView);
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(settingsChanged) name:kPlusChangedNotification object:nil];
         self.artLayer = [CALayer layer];
         self.artLayer.anchorPoint = CGPointZero;
-        self.artLayer.bounds = CGRectMake(52, 25.495, 129, 84.019);
         [self.layer addSublayer:self.artLayer];
-
-        self.leftLayer = [CALayer layer];
-        self.rightLayer = [CALayer layer];
-        self.centerLayer = [CAGradientLayer layer];
-        self.iconLayer = [CAGradientLayer layer];
-
-        UIBezierPath *outer = PlusOuterPath();
-        [self setupLayer:self.leftLayer path:outer clip:CGRectMake(0, 0, 88, 147)];
-        [self setupLayer:self.rightLayer path:outer clip:CGRectMake(145, 0, 89, 147)];
-        [self setupLayer:self.centerLayer path:PlusCenterPath() clip:CGRectNull];
-
-        UIBezierPath *plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(96.25, 64.519, 38.996, 7.471) cornerRadius:1.453];
-        [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(111.997, 48.76, 7.498, 38.997) cornerRadius:1.474]];
-        [self setupLayer:self.iconLayer path:plus clip:CGRectMake(96.25, 48.76, 38.996, 38.997)];
+        [self buildArt];
     }
     return self;
+}
+
+- (void)buildArt {
+    self.secondDesign = [[NSUserDefaults standardUserDefaults] boolForKey:kPlusStyle2Key];
+    [self.artLayer.sublayers.copy makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
+    self.artLayer.bounds = self.secondDesign ? CGRectMake(70, 63, 773, 497) : CGRectMake(52, 25.495, 129, 84.019);
+
+    self.leftLayer = [CALayer layer];
+    self.rightLayer = [CALayer layer];
+    self.centerLayer = [CAGradientLayer layer];
+    self.iconLayer = [CAGradientLayer layer];
+
+    UIBezierPath *outer, *center, *plus;
+    CGRect leftClip, rightClip, plusBox;
+    if (self.secondDesign) {
+        outer = Plus2Path(70, 843, 65, 285, 628);
+        center = Plus2Path(142, 770, 63, 340, 570);
+        leftClip = CGRectMake(70, 63, 386, 497);
+        rightClip = CGRectMake(456, 63, 387, 497);
+        plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(341.5, 295.8, 228, 36.4) cornerRadius:18];
+        [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(436.5, 200, 38, 228) cornerRadius:18]];
+        plusBox = CGRectMake(341.5, 200, 228, 228);
+    } else {
+        outer = PlusOuterPath();
+        center = PlusCenterPath();
+        leftClip = CGRectMake(0, 0, 116.5, 147);
+        rightClip = CGRectMake(116.5, 0, 117.5, 147);
+        plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(96.25, 64.519, 38.996, 7.471) cornerRadius:1.453];
+        [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(111.997, 48.76, 7.498, 38.997) cornerRadius:1.474]];
+        plusBox = CGRectMake(96.25, 48.76, 38.996, 38.997);
+    }
+    [self setupLayer:self.leftLayer path:outer clip:leftClip];
+    [self setupLayer:self.rightLayer path:outer clip:rightClip];
+    [self setupLayer:self.centerLayer path:center clip:CGRectNull];
+    [self setupLayer:self.iconLayer path:plus clip:plusBox];
 }
 
 - (void)settingsChanged {
@@ -341,9 +389,10 @@ static void SetupCustomPlusOnButton(UIView *btnView);
     CGFloat h = self.bounds.size.height;
     if (w <= 0 || h <= 0) return;
 
-    CGFloat scale = MIN(MIN(w, 43.0) / 129.0, h / 84.019);
+    CGSize art = self.artLayer.bounds.size;
+    CGFloat scale = MIN(MIN(w, 43.0) / art.width, h / art.height);
     self.artLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
-    self.artLayer.position = CGPointMake((w - 129.0 * scale) / 2.0, (h - 84.019 * scale) / 2.0);
+    self.artLayer.position = CGPointMake((w - art.width * scale) / 2.0, (h - art.height * scale) / 2.0);
 
     [self applyCurrentStyling];
 }
@@ -354,31 +403,36 @@ static void SetupCustomPlusOnButton(UIView *btnView);
     self.hidden = !enabled;
     if (!enabled) return;
 
-    UIColor *centerColor = ColorFromHex(GetSavedHex(kPlusCenterColorKey, @"#FFFFFF")) ?: [UIColor whiteColor];
-    UIColor *leftColor   = ColorFromHex(GetSavedHex(kPlusLeftColorKey, @"#20D5EC")) ?: ColorFromHex(@"#20D5EC");
-    UIColor *rightColor  = ColorFromHex(GetSavedHex(kPlusRightColorKey, @"#FA2D6C")) ?: ColorFromHex(@"#FA2D6C");
-    UIColor *iconColor   = ColorFromHex(GetSavedHex(kPlusIconColorKey, @"#161823")) ?: [UIColor blackColor];
+    if (self.secondDesign != [ud boolForKey:kPlusStyle2Key]) {
+        [self buildArt];
+        [self setNeedsLayout];
+    }
+    UIColor *centerColor = ColorFromHex(GetSavedHex(PlusKey(kPlusCenterColorKey), @"#FFFFFF")) ?: [UIColor whiteColor];
+    UIColor *leftColor   = ColorFromHex(GetSavedHex(PlusKey(kPlusLeftColorKey), @"#20D5EC")) ?: ColorFromHex(@"#20D5EC");
+    UIColor *rightColor  = ColorFromHex(GetSavedHex(PlusKey(kPlusRightColorKey), @"#FA2D6C")) ?: ColorFromHex(@"#FA2D6C");
+    UIColor *iconColor   = ColorFromHex(GetSavedHex(PlusKey(kPlusIconColorKey), @"#161823")) ?: [UIColor blackColor];
 
     self.leftLayer.backgroundColor = leftColor.CGColor;
     self.rightLayer.backgroundColor = rightColor.CGColor;
     self.centerLayer.backgroundColor = centerColor.CGColor;
 
     // градиент только на самом плюсике
-    if (![ud boolForKey:kPlusGradEnabledKey]) {
+    if (![ud boolForKey:PlusKey(kPlusGradEnabledKey)]) {
         self.iconLayer.colors = nil;
         self.iconLayer.backgroundColor = iconColor.CGColor;
         return;
     }
 
-    UIColor *c1 = ColorFromHex(GetSavedHex(kPlusGradColor1Key, @"#25F4EE")) ?: [UIColor cyanColor];
-    UIColor *c2 = ColorFromHex(GetSavedHex(kPlusGradColor2Key, @"#FE2C55")) ?: [UIColor systemPinkColor];
-    NSInteger angle = [ud integerForKey:kPlusGradAngleKey];
-    CGFloat blur = ([ud objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [ud floatForKey:kPlusGradBlurKey];
+    UIColor *c1 = ColorFromHex(GetSavedHex(PlusKey(kPlusGradColor1Key), @"#8BE9FF")) ?: [UIColor cyanColor];
+    UIColor *c2 = ColorFromHex(GetSavedHex(PlusKey(kPlusGradColor2Key), @"#FFFFFF")) ?: [UIColor systemPinkColor];
+    UIColor *c3 = ColorFromHex(GetSavedHex(PlusKey(kPlusGradColor3Key), @"#FFA3C4")) ?: [UIColor systemPinkColor];
+    NSInteger angle = [ud integerForKey:PlusKey(kPlusGradAngleKey)];
+    CGFloat blur = ([ud objectForKey:PlusKey(kPlusGradBlurKey)] == nil) ? 0.5 : [ud floatForKey:PlusKey(kPlusGradBlurKey)];
     CGFloat halfSpread = 0.06 + (blur * 0.44);
 
     self.iconLayer.backgroundColor = c1.CGColor;
-    self.iconLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor];
-    self.iconLayer.locations = @[@(0.5 - halfSpread), @(0.5 + halfSpread)];
+    self.iconLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor, (__bridge id)c3.CGColor];
+    self.iconLayer.locations = @[@(0.5 - halfSpread), @0.5, @(0.5 + halfSpread)];
     self.iconLayer.startPoint = (angle == 0) ? CGPointMake(0.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 0.0) : CGPointMake(0.0, 0.0);
     self.iconLayer.endPoint   = (angle == 0) ? CGPointMake(1.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 1.0) : CGPointMake(1.0, 1.0);
 }
@@ -542,7 +596,8 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     ColorTargetPlusIcon,
     ColorTargetGrad1,
     ColorTargetGrad2,
-    ColorTargetPlusRight
+    ColorTargetPlusRight,
+    ColorTargetGrad3
 };
 
 @interface AccentColorSheetViewController : UIViewController <UIColorPickerViewControllerDelegate>
@@ -668,6 +723,8 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     BOOL plusOn = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusCustomEnabledKey] == nil) ? YES : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
     self.plusEnableSwitch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Кастомная кнопка" isOn:plusOn action:@selector(togglePlusEnabled:)];
     y += 46.0;
+    [self addSwitchRowToCard:self.mainScroll atY:y title:@"Второй дизайн" isOn:[[NSUserDefaults standardUserDefaults] boolForKey:kPlusStyle2Key] action:@selector(toggleStyle2:)];
+    y += 46.0;
 
     UIView *previewCard = [self createCardAtY:y width:cardW height:86];
     [self.mainScroll addSubview:previewCard];
@@ -691,24 +748,25 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     y = [self addColorRowAtY:y title:@"Правая скобка" target:ColorTargetPlusRight];
     y = [self addColorRowAtY:y title:@"Цвет плюсика" target:ColorTargetPlusIcon];
 
-    BOOL gradOn = [[NSUserDefaults standardUserDefaults] boolForKey:kPlusGradEnabledKey];
+    BOOL gradOn = [[NSUserDefaults standardUserDefaults] boolForKey:PlusKey(kPlusGradEnabledKey)];
     self.gradEnableSwitch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Градиент на плюсике" isOn:gradOn action:@selector(toggleGradEnabled:)];
     y += 50.0;
 
     y = [self addColorRowAtY:y title:@"Градиент: цвет 1" target:ColorTargetGrad1];
     y = [self addColorRowAtY:y title:@"Градиент: цвет 2" target:ColorTargetGrad2];
+    y = [self addColorRowAtY:y title:@"Градиент: цвет 3" target:ColorTargetGrad3];
     y += 4.0;
 
     self.angleSegment = [[UISegmentedControl alloc] initWithItems:@[@"Горизонталь", @"Вертикаль", @"Диагональ"]];
     self.angleSegment.frame = CGRectMake(pad, y, cardW, 32);
-    self.angleSegment.selectedSegmentIndex = [[NSUserDefaults standardUserDefaults] integerForKey:kPlusGradAngleKey];
+    self.angleSegment.selectedSegmentIndex = [[NSUserDefaults standardUserDefaults] integerForKey:PlusKey(kPlusGradAngleKey)];
     self.angleSegment.selectedSegmentTintColor = ColorFromHex(@"#00B0FF");
     [self.angleSegment setTitleTextAttributes:@{NSForegroundColorAttributeName: [UIColor whiteColor]} forState:UIControlStateNormal];
     [self.angleSegment addTarget:self action:@selector(angleChanged:) forControlEvents:UIControlEventValueChanged];
     [self.mainScroll addSubview:self.angleSegment];
     y += 48.0;
 
-    CGFloat savedBlur = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusGradBlurKey] == nil) ? 0.5 : [[NSUserDefaults standardUserDefaults] floatForKey:kPlusGradBlurKey];
+    CGFloat savedBlur = ([[NSUserDefaults standardUserDefaults] objectForKey:PlusKey(kPlusGradBlurKey)] == nil) ? 0.5 : [[NSUserDefaults standardUserDefaults] floatForKey:PlusKey(kPlusGradBlurKey)];
     UILabel *blurTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW - 70, 20)];
     blurTitle.text = @"Размытие стыка градиента";
     blurTitle.textColor = [UIColor whiteColor];
@@ -956,12 +1014,13 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 - (NSString *)hexForTarget:(ColorTargetType)target {
     switch (target) {
         case ColorTargetAccent:       return GetSavedHex(kAccentColorHexKey, @"#00B0FF");
-        case ColorTargetPlusCenter:   return GetSavedHex(kPlusCenterColorKey, @"#FFFFFF");
-        case ColorTargetPlusBrackets: return GetSavedHex(kPlusLeftColorKey, @"#20D5EC");
-        case ColorTargetPlusRight:    return GetSavedHex(kPlusRightColorKey, @"#FA2D6C");
-        case ColorTargetPlusIcon:     return GetSavedHex(kPlusIconColorKey, @"#161823");
-        case ColorTargetGrad1:        return GetSavedHex(kPlusGradColor1Key, @"#25F4EE");
-        case ColorTargetGrad2:        return GetSavedHex(kPlusGradColor2Key, @"#FE2C55");
+        case ColorTargetPlusCenter:   return GetSavedHex(PlusKey(kPlusCenterColorKey), @"#FFFFFF");
+        case ColorTargetPlusBrackets: return GetSavedHex(PlusKey(kPlusLeftColorKey), @"#20D5EC");
+        case ColorTargetPlusRight:    return GetSavedHex(PlusKey(kPlusRightColorKey), @"#FA2D6C");
+        case ColorTargetPlusIcon:     return GetSavedHex(PlusKey(kPlusIconColorKey), @"#161823");
+        case ColorTargetGrad1:        return GetSavedHex(PlusKey(kPlusGradColor1Key), @"#8BE9FF");
+        case ColorTargetGrad2:        return GetSavedHex(PlusKey(kPlusGradColor2Key), @"#FFFFFF");
+        case ColorTargetGrad3:        return GetSavedHex(PlusKey(kPlusGradColor3Key), @"#FFA3C4");
     }
 }
 
@@ -975,22 +1034,25 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
             [ud setObject:hex forKey:kAccentColorHexKey];
             break;
         case ColorTargetPlusCenter:
-            [ud setObject:hex forKey:kPlusCenterColorKey];
+            [ud setObject:hex forKey:PlusKey(kPlusCenterColorKey)];
             break;
         case ColorTargetPlusBrackets:
-            [ud setObject:hex forKey:kPlusLeftColorKey];
+            [ud setObject:hex forKey:PlusKey(kPlusLeftColorKey)];
             break;
         case ColorTargetPlusRight:
-            [ud setObject:hex forKey:kPlusRightColorKey];
+            [ud setObject:hex forKey:PlusKey(kPlusRightColorKey)];
             break;
         case ColorTargetPlusIcon:
-            [ud setObject:hex forKey:kPlusIconColorKey];
+            [ud setObject:hex forKey:PlusKey(kPlusIconColorKey)];
             break;
         case ColorTargetGrad1:
-            [ud setObject:hex forKey:kPlusGradColor1Key];
+            [ud setObject:hex forKey:PlusKey(kPlusGradColor1Key)];
             break;
         case ColorTargetGrad2:
-            [ud setObject:hex forKey:kPlusGradColor2Key];
+            [ud setObject:hex forKey:PlusKey(kPlusGradColor2Key)];
+            break;
+        case ColorTargetGrad3:
+            [ud setObject:hex forKey:PlusKey(kPlusGradColor3Key)];
             break;
     }
     [ud synchronize];
@@ -999,7 +1061,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 }
 
 - (void)refreshAllUIValues {
-    NSArray *targets = @[@(ColorTargetAccent), @(ColorTargetPlusCenter), @(ColorTargetPlusBrackets), @(ColorTargetPlusIcon), @(ColorTargetGrad1), @(ColorTargetGrad2), @(ColorTargetPlusRight)];
+    NSArray *targets = @[@(ColorTargetAccent), @(ColorTargetPlusCenter), @(ColorTargetPlusBrackets), @(ColorTargetPlusIcon), @(ColorTargetGrad1), @(ColorTargetGrad2), @(ColorTargetPlusRight), @(ColorTargetGrad3)];
     for (NSNumber *tNum in targets) {
         ColorTargetType t = [tNum integerValue];
         NSString *hex = [self hexForTarget:t];
@@ -1034,15 +1096,27 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     if (self.onSettingsChanged) self.onSettingsChanged();
 }
 
+- (void)toggleStyle2:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPlusStyle2Key];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    self.gradEnableSwitch.on = [ud boolForKey:PlusKey(kPlusGradEnabledKey)];
+    self.angleSegment.selectedSegmentIndex = [ud integerForKey:PlusKey(kPlusGradAngleKey)];
+    CGFloat blur = ([ud objectForKey:PlusKey(kPlusGradBlurKey)] == nil) ? 0.5 : [ud floatForKey:PlusKey(kPlusGradBlurKey)];
+    self.blurSlider.value = blur;
+    self.blurValueLabel.text = [NSString stringWithFormat:@"%ld%%", lroundf(blur * 100)];
+    [self refreshAllUIValues];
+    if (self.onSettingsChanged) self.onSettingsChanged();
+}
+
 - (void)toggleGradEnabled:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPlusGradEnabledKey];
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:PlusKey(kPlusGradEnabledKey)];
     [[NSUserDefaults standardUserDefaults] synchronize];
     [self.livePlusPreview applyCurrentStyling];
     if (self.onSettingsChanged) self.onSettingsChanged();
 }
 
 - (void)angleChanged:(UISegmentedControl *)sender {
-    [[NSUserDefaults standardUserDefaults] setInteger:sender.selectedSegmentIndex forKey:kPlusGradAngleKey];
+    [[NSUserDefaults standardUserDefaults] setInteger:sender.selectedSegmentIndex forKey:PlusKey(kPlusGradAngleKey)];
     [[NSUserDefaults standardUserDefaults] synchronize];
     [self.livePlusPreview applyCurrentStyling];
     if (self.onSettingsChanged) self.onSettingsChanged();
@@ -1050,7 +1124,7 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
 - (void)blurChanged:(UISlider *)sender {
     self.blurValueLabel.text = [NSString stringWithFormat:@"%ld%%", lroundf(sender.value * 100)];
-    [[NSUserDefaults standardUserDefaults] setFloat:sender.value forKey:kPlusGradBlurKey];
+    [[NSUserDefaults standardUserDefaults] setFloat:sender.value forKey:PlusKey(kPlusGradBlurKey)];
     [[NSUserDefaults standardUserDefaults] synchronize];
     [self.livePlusPreview applyCurrentStyling];
     if (self.onSettingsChanged) self.onSettingsChanged();
@@ -1416,6 +1490,15 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 __attribute__((constructor))
 static void InitCustomAccentTweak(void) {
+    NSDictionary *design2 = @{
+        kPlusCenterColorKey: @"#000000", kPlusLeftColorKey: @"#0BD5E8", kPlusRightColorKey: @"#FD2467",
+        kPlusIconColorKey: @"#FFFFFF", kPlusGradEnabledKey: @YES, kPlusGradAngleKey: @2, kPlusGradBlurKey: @0.5,
+        kPlusGradColor1Key: @"#A0E4F8", kPlusGradColor2Key: @"#D0B8F8", kPlusGradColor3Key: @"#E8A8E0"
+    };
+    NSMutableDictionary *defaults = [NSMutableDictionary dictionary];
+    for (NSString *key in design2) defaults[[key stringByAppendingString:@"_2"]] = design2[key];
+    [[NSUserDefaults standardUserDefaults] registerDefaults:defaults];
+
     SwizzleClassMethod([UIColor class], @selector(colorWithRed:green:blue:alpha:), @selector(cc_colorWithRed:green:blue:alpha:));
     SwizzleClassMethod([UIColor class], @selector(colorWithDisplayP3Red:green:blue:alpha:), @selector(cc_colorWithDisplayP3Red:green:blue:alpha:));
     SwizzleClassMethod([UIColor class], @selector(colorNamed:), @selector(cc_colorNamed:));
