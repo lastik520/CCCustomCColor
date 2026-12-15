@@ -15,6 +15,8 @@ static NSString *const kPlusGradAngleKey       = @"CustomPlusGradAngle"; // 0: �
 static NSString *const kPlusGradBlurKey        = @"CustomPlusGradBlur";  // 0.0 ... 1.0
 
 static NSString *const kPlusStyle2Key          = @"CustomPlusStyle2";
+static NSString *const kPlusStyle3Key          = @"CustomPlusStyle3";      // третий дизайн (plus-design2_build8_smooth.svg)
+static NSString *const kPlusGradThirdOffKey    = @"CustomPlusGradThirdOff"; // YES: градиент из 2 цветов, 3-й выключен
 static NSString *const kPlusLeftColorKey       = @"CustomPlusLeftHex";
 static NSString *const kPlusRightColorKey      = @"CustomPlusRightHex";
 
@@ -30,9 +32,19 @@ static NSString *const kModLayerName = @"SuperBitterModLayer";
 #pragma mark - Утилиты цвета и HEX
 
 // ключ настройки для того дизайна, который сейчас включён
+// номер включённого дизайна: 1 — оригинальный, 2 — второй, 3 — третий
+static NSInteger PlusDesign(void) {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    if ([ud boolForKey:kPlusStyle3Key]) return 3;
+    if ([ud boolForKey:kPlusStyle2Key]) return 2;
+    return 1;
+}
+
 static NSString *PlusKey(NSString *key) {
-    BOOL second = [[NSUserDefaults standardUserDefaults] boolForKey:kPlusStyle2Key];
-    return second ? [key stringByAppendingString:@"_2"] : key;
+    NSInteger design = PlusDesign();
+    if (design == 3) return [key stringByAppendingString:@"_3"];
+    if (design == 2) return [key stringByAppendingString:@"_2"];
+    return key;
 }
 
 static UIColor *ColorFromHex(NSString *hexString) {
@@ -348,6 +360,79 @@ static UIBezierPath *Plus2RightPath(void) {
     return p;
 }
 
+// Третий дизайн: векторная копия plus-design2_build8_smooth.svg (viewBox: 135 51 254 167)
+// Формат данных: код операции и её координаты. 0 — move, 1 — line, 2 — curve (6 чисел), 3 — close
+static const CGFloat kPlus3LeftOps[] = {
+    0,198.85,55.45, 1,193.08,56.06, 1,188.49,56.67, 1,184.22,57.37, 1,179.46,58.31, 1,175.77,59.19, 1,171.64,60.35, 1,167.8,61.64, 1,164.23,63.06, 1,161.45,64.34,
+    1,158.33,66, 1,155.44,67.79, 1,152.77,69.73, 1,150.31,71.82, 1,148.41,73.68, 1,146.32,76.07, 1,144.73,78.2, 1,143.28,80.46, 1,141.95,82.87, 1,140.76,85.45,
+    1,139.69,88.21, 1,138.75,91.19, 1,138.09,93.74, 1,137.38,97.21, 1,136.9,100.24, 1,136.51,103.58, 1,136.19,107.32, 1,135.95,111.63, 1,135.82,115.47, 1,135.71,124.52,
+    1,135.71,144.48, 1,135.86,154.89, 1,136,158.52, 1,136.26,162.66, 1,136.6,166.29, 1,137.02,169.54, 1,137.51,172.51, 1,138.25,175.91, 1,138.93,178.43, 1,139.89,181.36,
+    1,140.98,184.08, 1,142.21,186.62, 1,143.28,188.54, 1,144.73,190.8, 1,146.32,192.93, 1,148.05,194.93, 1,149.92,196.82, 1,151.92,198.59, 1,154.08,200.26, 1,156.85,202.12,
+    1,159.34,203.57, 1,161.99,204.92, 1,164.81,206.18, 1,167.8,207.36, 1,170.98,208.44, 1,174.36,209.44, 1,177.96,210.35, 1,181.79,211.18, 1,185.89,211.92, 1,190.28,212.58,
+    1,194.04,213.06, 1,198.85,213.55, 1,196.09,212.79, 1,193.47,211.96, 1,190.97,211.08, 1,188,209.89, 1,185.74,208.86, 1,183.06,207.49, 1,181.02,206.33, 1,178.6,204.77,
+    1,176.76,203.46, 1,174.6,201.72, 1,172.56,199.87, 1,171.02,198.31, 1,169.22,196.25, 1,167.87,194.52, 1,166.6,192.71, 1,165.4,190.81, 1,164.02,188.32, 1,163.01,186.22,
+    1,162.06,184.02, 1,161.2,181.7, 1,160.41,179.27, 1,159.7,176.71, 1,159.07,174, 1,158.5,171.12, 1,158.02,168.03, 1,157.7,165.56, 1,157.35,162, 1,157.13,159.09,
+    1,156.82,152.28, 1,156.68,142.45, 1,156.68,126.55, 1,156.79,118.04, 1,157.07,110.94, 1,157.27,107.94, 1,157.61,104.3, 1,158.02,100.97, 1,158.5,97.88, 1,159.07,95,
+    1,159.7,92.29, 1,160.41,89.73, 1,161.2,87.3, 1,162.06,84.98, 1,163.25,82.25, 1,164.29,80.17, 1,165.69,77.71, 1,167.22,75.38, 1,168.88,73.18, 1,170.29,71.5,
+    1,172.17,69.52, 1,174.18,67.64, 1,176.32,65.88, 1,178.6,64.23, 1,181.02,62.67, 1,183.58,61.22, 1,185.74,60.14, 1,189.17,58.62, 1,192.21,57.47, 1,195.42,56.41,
+    3,
+};
+
+static const CGFloat kPlus3RightOps[] = {
+    0,325.15,213.55, 1,330.92,212.94, 1,335.51,212.33, 1,339.78,211.63, 1,344.54,210.69, 1,348.23,209.81, 1,352.36,208.65, 1,356.2,207.36, 1,359.77,205.94, 1,362.55,204.66,
+    1,365.67,203, 1,368.56,201.21, 1,371.23,199.27, 1,373.69,197.18, 1,375.59,195.32, 1,377.68,192.93, 1,379.27,190.8, 1,380.72,188.54, 1,382.05,186.13, 1,383.24,183.55,
+    1,384.31,180.79, 1,385.25,177.81, 1,385.91,175.26, 1,386.62,171.79, 1,387.1,168.76, 1,387.49,165.42, 1,387.81,161.68, 1,388.05,157.37, 1,388.18,153.53, 1,388.29,144.48,
+    1,388.29,124.52, 1,388.14,114.11, 1,388,110.48, 1,387.74,106.34, 1,387.4,102.71, 1,386.98,99.46, 1,386.49,96.49, 1,385.75,93.09, 1,385.07,90.57, 1,384.11,87.64,
+    1,383.02,84.92, 1,381.79,82.38, 1,380.72,80.46, 1,379.27,78.2, 1,377.68,76.07, 1,375.95,74.07, 1,374.08,72.18, 1,372.08,70.41, 1,369.92,68.74, 1,367.15,66.88,
+    1,364.66,65.43, 1,362.01,64.08, 1,359.19,62.82, 1,356.2,61.64, 1,353.02,60.56, 1,349.64,59.56, 1,346.04,58.65, 1,342.21,57.82, 1,338.11,57.08, 1,333.72,56.42,
+    1,329.96,55.94, 1,325.15,55.45, 1,327.91,56.21, 1,330.53,57.04, 1,333.03,57.92, 1,336,59.11, 1,338.26,60.14, 1,340.94,61.51, 1,342.98,62.67, 1,345.4,64.23,
+    1,347.24,65.54, 1,349.4,67.28, 1,351.44,69.13, 1,352.98,70.69, 1,354.78,72.75, 1,356.13,74.48, 1,357.4,76.29, 1,358.6,78.19, 1,359.98,80.68, 1,360.99,82.78,
+    1,361.94,84.98, 1,362.8,87.3, 1,363.59,89.73, 1,364.3,92.29, 1,364.93,95, 1,365.5,97.88, 1,365.98,100.97, 1,366.3,103.44, 1,366.65,107, 1,366.87,109.91,
+    1,367.18,116.72, 1,367.32,126.55, 1,367.32,142.45, 1,367.21,150.96, 1,366.93,158.06, 1,366.73,161.06, 1,366.39,164.7, 1,365.98,168.03, 1,365.5,171.12, 1,364.93,174,
+    1,364.3,176.71, 1,363.59,179.27, 1,362.8,181.7, 1,361.94,184.02, 1,360.75,186.75, 1,359.71,188.83, 1,358.31,191.29, 1,356.78,193.62, 1,355.12,195.82, 1,353.71,197.5,
+    1,351.83,199.48, 1,349.82,201.36, 1,347.68,203.12, 1,345.4,204.77, 1,342.98,206.33, 1,340.42,207.78, 1,338.26,208.86, 1,334.83,210.38, 1,331.79,211.53, 1,328.58,212.59,
+    3,
+};
+
+static const CGFloat kPlus3CenterOps[] = {
+    0,367.3,124.44, 1,367.27,148.04, 1,367.04,155.88, 1,366.8,160.09, 1,366.48,163.82, 1,366.09,167.22, 1,365.62,170.37, 1,365.08,173.3, 1,364.3,176.71, 1,363.59,179.27,
+    1,362.59,182.29, 1,361.71,184.58, 1,360.5,187.28, 1,359.44,189.33, 1,358.01,191.77, 1,356.46,194.07, 1,354.78,196.25, 1,352.98,198.31, 1,351.04,200.25, 1,348.98,202.07,
+    1,346.78,203.79, 1,344.45,205.41, 1,341.98,206.92, 1,339.35,208.33, 1,336.58,209.64, 1,333.64,210.85, 1,330.53,211.96, 1,327.24,212.98, 1,325.15,213.55, 2,273.15,219.01,250.85,219.01,198.85,213.55,
+    1,197.45,213.17, 1,193.47,211.96, 1,189.76,210.61, 1,186.29,209.13, 1,182.54,207.21, 1,179.55,205.41, 1,176.32,203.12, 1,174.6,201.72, 1,173.36,200.62, 1,171.02,198.31,
+    1,169.57,196.67, 1,168.53,195.39, 1,166.6,192.71, 1,165.4,190.81, 1,164.56,189.33, 1,163.01,186.22, 1,161.62,182.87, 1,160.41,179.27, 1,159.37,175.38, 1,158.5,171.12,
+    1,157.91,167.22, 1,157.43,162.92, 1,157.07,158.06, 1,156.82,152.28, 1,156.68,142.45, 1,156.68,126.55, 1,156.76,119.45, 1,156.96,113.12, 1,157.2,108.91, 1,157.61,104.3,
+    1,158.02,100.97, 1,158.64,97.15, 1,159.37,93.62, 1,160.23,90.35, 1,161.2,87.3, 1,162.29,84.42, 1,163.5,81.72, 1,165.12,78.68, 1,166.91,75.83, 1,168.88,73.18,
+    1,171.02,70.69, 1,173.36,68.38, 1,175.88,66.23, 1,178.6,64.23, 1,181.52,62.38, 1,184.65,60.67, 1,188,59.11, 1,190.97,57.92, 1,194.77,56.62, 1,198.85,55.45,
+    2,250.85,49.99,273.15,49.99,325.15,55.45, 1,325.86,55.64, 1,330.53,57.04, 1,334.83,58.62, 1,337.14,59.62, 1,339.35,60.67, 1,342.98,62.67, 1,344.93,63.91, 1,346.78,65.21, 1,348.55,66.57,
+    1,350.23,68.01, 1,351.83,69.52, 1,353.35,71.1, 1,354.78,72.75, 1,356.13,74.48, 1,357.4,76.29, 1,358.6,78.19, 1,359.71,80.17, 1,360.75,82.25, 1,361.71,84.42,
+    1,362.38,86.13, 1,363.2,88.49, 1,363.77,90.35, 1,364.46,92.95, 1,364.93,95, 1,365.5,97.88, 1,365.87,100.18, 1,366.48,105.18, 1,366.93,110.94, 1,367.18,116.72,
+    3,
+};
+
+static UIBezierPath *PlusPathFromOps(const CGFloat *ops, size_t count) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    size_t i = 0;
+    while (i < count) {
+        int op = (int)ops[i++];
+        if (op == 0) {
+            [p moveToPoint:CGPointMake(ops[i], ops[i + 1])]; i += 2;
+        } else if (op == 1) {
+            [p addLineToPoint:CGPointMake(ops[i], ops[i + 1])]; i += 2;
+        } else if (op == 2) {
+            [p addCurveToPoint:CGPointMake(ops[i + 4], ops[i + 5])
+                 controlPoint1:CGPointMake(ops[i], ops[i + 1])
+                 controlPoint2:CGPointMake(ops[i + 2], ops[i + 3])]; i += 6;
+        } else {
+            [p closePath];
+        }
+    }
+    return p;
+}
+
+static UIBezierPath *Plus3LeftPath(void)   { return PlusPathFromOps(kPlus3LeftOps,   sizeof(kPlus3LeftOps)   / sizeof(CGFloat)); }
+static UIBezierPath *Plus3RightPath(void)  { return PlusPathFromOps(kPlus3RightOps,  sizeof(kPlus3RightOps)  / sizeof(CGFloat)); }
+static UIBezierPath *Plus3CenterPath(void) { return PlusPathFromOps(kPlus3CenterOps, sizeof(kPlus3CenterOps) / sizeof(CGFloat)); }
+
 // после swizzle этот метод вызывает оригинальный setFillColor:, без подмены цвета
 @interface CAShapeLayer (CustomAccent)
 - (void)cc_setFillColor:(CGColorRef)color;
@@ -359,7 +444,7 @@ static UIBezierPath *Plus2RightPath(void) {
 @property (nonatomic, strong) CAShapeLayer *rightLayer;
 @property (nonatomic, strong) CAShapeLayer *centerLayer;
 @property (nonatomic, strong) CAGradientLayer *iconLayer;
-@property (nonatomic, assign) BOOL secondDesign;
+@property (nonatomic, assign) NSInteger design; // 1, 2 или 3
 - (void)applyCurrentStyling;
 @end
 
@@ -391,9 +476,15 @@ static UIBezierPath *Plus2RightPath(void) {
 }
 
 - (void)buildArt {
-    self.secondDesign = [[NSUserDefaults standardUserDefaults] boolForKey:kPlusStyle2Key];
+    self.design = PlusDesign();
     [self.artLayer.sublayers.copy makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
-    self.artLayer.bounds = self.secondDesign ? CGRectMake(70, 63, 773, 497) : CGRectMake(52, 25.495, 129, 84.019);
+    if (self.design == 3) {
+        self.artLayer.bounds = CGRectMake(135, 51, 254, 167);
+    } else if (self.design == 2) {
+        self.artLayer.bounds = CGRectMake(70, 63, 773, 497);
+    } else {
+        self.artLayer.bounds = CGRectMake(52, 25.495, 129, 84.019);
+    }
 
     self.leftLayer = [CAShapeLayer layer];
     self.rightLayer = [CAShapeLayer layer];
@@ -402,7 +493,15 @@ static UIBezierPath *Plus2RightPath(void) {
 
     UIBezierPath *plus;
     CGRect plusBox;
-    if (self.secondDesign) {
+    if (self.design == 3) {
+        self.leftLayer.path = Plus3LeftPath().CGPath;
+        self.rightLayer.path = Plus3RightPath().CGPath;
+        self.centerLayer.path = Plus3CenterPath().CGPath;
+        // плюсик из SVG: две «таблетки» толщиной 13 с полным скруглением
+        plus = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(221, 127.5, 81, 13) cornerRadius:6.5];
+        [plus appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake(255, 94, 13, 80) cornerRadius:6.5]];
+        plusBox = CGRectMake(221, 94, 81, 80);
+    } else if (self.design == 2) {
         self.leftLayer.path = Plus2LeftPath().CGPath;
         self.rightLayer.path = Plus2RightPath().CGPath;
         self.centerLayer.path = Plus2Path(142, 770, 63, 340, 570).CGPath;
@@ -441,7 +540,7 @@ static UIBezierPath *Plus2RightPath(void) {
     if (w <= 0 || h <= 0) return;
 
     CGSize art = self.artLayer.bounds.size;
-    CGFloat maxWidth = self.secondDesign ? 47.0 : 43.0;
+    CGFloat maxWidth = (self.design >= 2) ? 47.0 : 43.0;
     CGFloat scale = MIN(maxWidth / art.width, MAX(h, 31.0) / art.height);
     self.artLayer.transform = CATransform3DMakeScale(scale, scale, 1.0);
     self.artLayer.position = CGPointMake((w - art.width * scale) / 2.0, (h - art.height * scale) / 2.0);
@@ -455,7 +554,7 @@ static UIBezierPath *Plus2RightPath(void) {
     self.hidden = !enabled;
     if (!enabled) return;
 
-    if (self.secondDesign != [ud boolForKey:kPlusStyle2Key]) {
+    if (self.design != PlusDesign()) {
         [self buildArt];
         [self setNeedsLayout];
     }
@@ -483,8 +582,14 @@ static UIBezierPath *Plus2RightPath(void) {
     CGFloat halfSpread = 0.06 + (blur * 0.44);
 
     self.iconLayer.backgroundColor = c1.CGColor;
-    self.iconLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor, (__bridge id)c3.CGColor];
-    self.iconLayer.locations = @[@(0.5 - halfSpread), @0.5, @(0.5 + halfSpread)];
+    if ([ud boolForKey:PlusKey(kPlusGradThirdOffKey)]) {
+        // третий цвет выключен: плавный переход только между цветом 1 и цветом 2
+        self.iconLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor];
+        self.iconLayer.locations = @[@(0.5 - halfSpread), @(0.5 + halfSpread)];
+    } else {
+        self.iconLayer.colors = @[(__bridge id)c1.CGColor, (__bridge id)c2.CGColor, (__bridge id)c3.CGColor];
+        self.iconLayer.locations = @[@(0.5 - halfSpread), @0.5, @(0.5 + halfSpread)];
+    }
     self.iconLayer.startPoint = (angle == 0) ? CGPointMake(0.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 0.0) : CGPointMake(0.0, 0.0);
     self.iconLayer.endPoint   = (angle == 0) ? CGPointMake(1.0, 0.5) : (angle == 1) ? CGPointMake(0.5, 1.0) : CGPointMake(1.0, 1.0);
 }
@@ -659,6 +764,9 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 @property (nonatomic, strong) CustomTikTokPlusOverlay *livePlusPreview;
 @property (nonatomic, strong) UISwitch *plusEnableSwitch;
 @property (nonatomic, strong) UISwitch *gradEnableSwitch;
+@property (nonatomic, strong) UISwitch *style2Switch;
+@property (nonatomic, strong) UISwitch *style3Switch;
+@property (nonatomic, strong) UISwitch *thirdOffSwitch;
 @property (nonatomic, strong) UISegmentedControl *angleSegment;
 @property (nonatomic, strong) UISlider *blurSlider;
 @property (nonatomic, strong) UILabel *blurValueLabel;
@@ -775,7 +883,9 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     BOOL plusOn = ([[NSUserDefaults standardUserDefaults] objectForKey:kPlusCustomEnabledKey] == nil) ? YES : [[NSUserDefaults standardUserDefaults] boolForKey:kPlusCustomEnabledKey];
     self.plusEnableSwitch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Кастомная кнопка" isOn:plusOn action:@selector(togglePlusEnabled:)];
     y += 46.0;
-    [self addSwitchRowToCard:self.mainScroll atY:y title:@"Второй дизайн" isOn:[[NSUserDefaults standardUserDefaults] boolForKey:kPlusStyle2Key] action:@selector(toggleStyle2:)];
+    self.style2Switch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Второй дизайн" isOn:(PlusDesign() == 2) action:@selector(toggleStyle2:)];
+    y += 46.0;
+    self.style3Switch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Третий дизайн" isOn:(PlusDesign() == 3) action:@selector(toggleStyle3:)];
     y += 46.0;
 
     UIView *previewCard = [self createCardAtY:y width:cardW height:86];
@@ -802,6 +912,10 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
 
     BOOL gradOn = [[NSUserDefaults standardUserDefaults] boolForKey:PlusKey(kPlusGradEnabledKey)];
     self.gradEnableSwitch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Градиент на плюсике" isOn:gradOn action:@selector(toggleGradEnabled:)];
+    y += 50.0;
+
+    BOOL thirdOff = [[NSUserDefaults standardUserDefaults] boolForKey:PlusKey(kPlusGradThirdOffKey)];
+    self.thirdOffSwitch = [self addSwitchRowToCard:self.mainScroll atY:y title:@"Выключить 3-й цвет градиента" isOn:thirdOff action:@selector(toggleGradThirdOff:)];
     y += 50.0;
 
     y = [self addColorRowAtY:y title:@"Градиент: цвет 1" target:ColorTargetGrad1];
@@ -1134,7 +1248,26 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
         b.layer.borderWidth = selected ? 3.0 : 1.0;
         b.layer.borderColor = (selected ? [UIColor whiteColor] : [UIColor colorWithWhite:0.25 alpha:1.0]).CGColor;
     }
+    [self updateThirdColorRowState];
     [self.livePlusPreview applyCurrentStyling];
+}
+
+// когда 3-й цвет выключен, его строка гаснет и не нажимается
+- (void)updateThirdColorRowState {
+    BOOL off = [[NSUserDefaults standardUserDefaults] boolForKey:PlusKey(kPlusGradThirdOffKey)];
+    UIView *dot = self.rowColorDots[@(ColorTargetGrad3)];
+    UILabel *hex = self.rowHexLabels[@(ColorTargetGrad3)];
+    CGFloat alpha = off ? 0.3 : 1.0;
+    dot.alpha = alpha;
+    dot.userInteractionEnabled = !off;
+    hex.superview.alpha = alpha;
+    hex.superview.userInteractionEnabled = !off;
+    for (UIView *sib in self.mainScroll.subviews) {
+        // подпись строки стоит на той же высоте слева от HEX-кнопки
+        if ([sib isKindOfClass:[UILabel class]] && CGRectGetMinY(sib.frame) == CGRectGetMinY(dot.frame) && CGRectGetMinX(sib.frame) == 16) {
+            sib.alpha = alpha;
+        }
+    }
 }
 
 - (void)selectPreset:(UIButton *)sender {
@@ -1148,15 +1281,42 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     if (self.onSettingsChanged) self.onSettingsChanged();
 }
 
-- (void)toggleStyle2:(UISwitch *)sender {
-    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kPlusStyle2Key];
+// подтягивает в интерфейс настройки того дизайна, который сейчас включён
+- (void)reloadControlsForCurrentDesign {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    self.style2Switch.on = (PlusDesign() == 2);
+    self.style3Switch.on = (PlusDesign() == 3);
     self.gradEnableSwitch.on = [ud boolForKey:PlusKey(kPlusGradEnabledKey)];
+    self.thirdOffSwitch.on = [ud boolForKey:PlusKey(kPlusGradThirdOffKey)];
     self.angleSegment.selectedSegmentIndex = [ud integerForKey:PlusKey(kPlusGradAngleKey)];
     CGFloat blur = ([ud objectForKey:PlusKey(kPlusGradBlurKey)] == nil) ? 0.5 : [ud floatForKey:PlusKey(kPlusGradBlurKey)];
     self.blurSlider.value = blur;
     self.blurValueLabel.text = [NSString stringWithFormat:@"%ld%%", lroundf(blur * 100)];
     [self refreshAllUIValues];
+    if (self.onSettingsChanged) self.onSettingsChanged();
+}
+
+- (void)toggleStyle2:(UISwitch *)sender {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setBool:sender.isOn forKey:kPlusStyle2Key];
+    if (sender.isOn) [ud setBool:NO forKey:kPlusStyle3Key]; // дизайны взаимоисключающие
+    [ud synchronize];
+    [self reloadControlsForCurrentDesign];
+}
+
+- (void)toggleStyle3:(UISwitch *)sender {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setBool:sender.isOn forKey:kPlusStyle3Key];
+    if (sender.isOn) [ud setBool:NO forKey:kPlusStyle2Key];
+    [ud synchronize];
+    [self reloadControlsForCurrentDesign];
+}
+
+- (void)toggleGradThirdOff:(UISwitch *)sender {
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:PlusKey(kPlusGradThirdOffKey)];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self updateThirdColorRowState];
+    [self.livePlusPreview applyCurrentStyling];
     if (self.onSettingsChanged) self.onSettingsChanged();
 }
 
@@ -1547,8 +1707,15 @@ static void InitCustomAccentTweak(void) {
         kPlusIconColorKey: @"#FFFFFF", kPlusGradEnabledKey: @YES, kPlusGradAngleKey: @2, kPlusGradBlurKey: @0.5,
         kPlusGradColor1Key: @"#A0E4F8", kPlusGradColor2Key: @"#D0B8F8", kPlusGradColor3Key: @"#E8A8E0"
     };
+    // третий дизайн: цвета и градиент (диагональ, стопы .22/.5/.78) прямо из SVG
+    NSDictionary *design3 = @{
+        kPlusCenterColorKey: @"#000000", kPlusLeftColorKey: @"#01DDF1", kPlusRightColorKey: @"#EF216E",
+        kPlusIconColorKey: @"#BCBCFA", kPlusGradEnabledKey: @YES, kPlusGradAngleKey: @2, kPlusGradBlurKey: @0.5,
+        kPlusGradColor1Key: @"#9FE2FA", kPlusGradColor2Key: @"#BCBCFA", kPlusGradColor3Key: @"#E6A6EE"
+    };
     NSMutableDictionary *defaults = [NSMutableDictionary dictionary];
     for (NSString *key in design2) defaults[[key stringByAppendingString:@"_2"]] = design2[key];
+    for (NSString *key in design3) defaults[[key stringByAppendingString:@"_3"]] = design3[key];
     [[NSUserDefaults standardUserDefaults] registerDefaults:defaults];
 
     SwizzleClassMethod([UIColor class], @selector(colorWithRed:green:blue:alpha:), @selector(cc_colorWithRed:green:blue:alpha:));
