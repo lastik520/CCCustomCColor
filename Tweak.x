@@ -293,7 +293,11 @@ static BOOL CCOLEDGateOK(UIView *v) {
     if ([v isKindOfClass:[UIControl class]]) return NO;
     CGSize s = v.bounds.size;
     CGFloat sw = [UIScreen mainScreen].bounds.size.width;
-    if (s.width < sw * 0.55 || s.height < 44.0) return NO;
+    if (s.width < sw * 0.55) return NO;
+    // низкие вью берём только если это полоса на всю ширину (нижняя безопасная зона под строкой ввода ~34 pt);
+    // разделители толщиной 0.5-1 pt в эту категорию не попадают
+    BOOL fullWidthStrip = (s.width >= sw * 0.9 && s.height >= 16.0);
+    if (s.height < 44.0 && !fullWidthStrip) return NO;
     CALayer *l = v.layer;
     CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
     if (l.cornerRadius >= 4.0 && l.maskedCorners == all) return NO; // скруглённая карточка/поле; шторка с верхними углами проходит
@@ -445,26 +449,52 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
             }
         }
     }
-    free(rawData);
-
-    if (visiblePixels > 0 &&
+    BOOL qualifies = (visiblePixels > 0 &&
         ((double)brandPinkPixels / (double)visiblePixels) >= 0.40 &&
         otherColoredPixels <= (visiblePixels * 0.04) &&
-        opaqueNonPinkPixels <= (visiblePixels * 0.02)) {
-        UIColor *targetColor = GetCustomAccentColor();
-        UIGraphicsBeginImageContextWithOptions(image.size, NO, image.scale);
-        CGRect rect = CGRectMake(0, 0, image.size.width, image.size.height);
-        [targetColor setFill];
-        UIRectFill(rect);
-        [image drawInRect:rect blendMode:kCGBlendModeDestinationIn alpha:1.0];
-        UIImage *tinted = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
+        opaqueNonPinkPixels <= (visiblePixels * 0.02));
+
+    if (qualifies) {
+        // Красим только розовые пиксели. Тёмная полупрозрачная обводка, блики и прочее остаются как есть.
+        CGFloat ar = 0, ag = 0, ab = 0, aa = 0;
+        [GetCustomAccentColor() getRed:&ar green:&ag blue:&ab alpha:&aa];
+        for (size_t i = 0; i < totalPixels; i++) {
+            size_t idx = i * 4;
+            CGFloat a = rawData[idx + 3] / 255.0;
+            if (a <= 0.0) continue;
+            CGFloat r = (rawData[idx] / 255.0) / a;
+            CGFloat g = (rawData[idx + 1] / 255.0) / a;
+            CGFloat b = (rawData[idx + 2] / 255.0) / a;
+            if (r < 0.2) continue; // тёмные пиксели (обводка) не трогаем
+            // оттенок проверяем независимо от яркости: смесь розового с чёрной обводкой тоже розовая, только темнее
+            if (!IsTikTokBrandPinkRGBA(1.0, MIN(1.0, g / r), MIN(1.0, b / r), 1.0)) continue;
+            CGFloat f = MIN(1.0, r / 0.76); // затемнённые краевые пиксели остаются затемнёнными
+            rawData[idx]     = (unsigned char)lround(MIN(1.0, ar * f) * a * 255.0);
+            rawData[idx + 1] = (unsigned char)lround(MIN(1.0, ag * f) * a * 255.0);
+            rawData[idx + 2] = (unsigned char)lround(MIN(1.0, ab * f) * a * 255.0);
+        }
+        CGColorSpaceRef outSpace = CGColorSpaceCreateDeviceRGB();
+        CGContextRef outCtx = CGBitmapContextCreate(rawData, width, height, 8, width * 4, outSpace,
+                                                    kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(outSpace);
+        UIImage *tinted = nil;
+        if (outCtx) {
+            CGImageRef outImg = CGBitmapContextCreateImage(outCtx);
+            CGContextRelease(outCtx);
+            if (outImg) {
+                tinted = [UIImage imageWithCGImage:outImg scale:image.scale orientation:image.imageOrientation];
+                CGImageRelease(outImg);
+            }
+        }
+        free(rawData);
         if (tinted) {
             [recoloredImageCache setObject:tinted forKey:cacheKey];
             return tinted;
         }
+        return image;
     }
 
+    free(rawData);
     return image;
 }
 
