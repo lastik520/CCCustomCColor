@@ -4,6 +4,7 @@
 
 // Ключи настроек
 static NSString *const kAccentColorHexKey      = @"CustomTikTokAccentHex";
+static NSString *const kOLEDEnabledKey         = @"CustomOLEDTheme";       // OLED-тема: серые фоны больших панелей → чёрный
 static NSString *const kPlusCustomEnabledKey   = @"CustomPlusEnabled";
 static NSString *const kPlusCenterColorKey     = @"CustomPlusCenterHex";
 static NSString *const kPlusIconColorKey       = @"CustomPlusIconHex";
@@ -24,10 +25,16 @@ static NSString *const kAccentUserPresetsKey  = @"CustomTikTokAccentPresets";
 
 static UIColor *cachedAccentColor = nil;
 static BOOL pickerIsOpen = NO;
+static BOOL gOLEDEnabled = NO; // кэш настройки OLED-темы
 static NSString *const kPlusChangedNotification = @"CustomPlusChanged";
 static NSCache *recoloredImageCache = nil;
 // метка слоёв мода: внутрь них перекраска акцентом не заходит
 static NSString *const kModLayerName = @"SuperBitterModLayer";
+
+// вызывается из функций ниже, сама реализация — в категории UIView (CustomAccent)
+@interface UIView (CustomAccent)
+- (void)cc_setBackgroundColor:(UIColor *)color;
+@end
 
 #pragma mark - Утилиты цвета и HEX
 
@@ -111,6 +118,19 @@ static BOOL IsInsideCustomSheet(UIView *view) {
     return NO;
 }
 
+// на цвете-замене лежит исходный цвет, а на вью — её фон до перекраски.
+// По ним заглушки-аватарки с буквой возвращаются к своему родному цвету.
+static const void *kCCOrigColorKey = &kCCOrigColorKey;
+static const void *kCCOrigBgKey    = &kCCOrigBgKey;
+
+static UIColor *CCAccentReplacement(UIColor *orig, CGFloat alpha) {
+    UIColor *accent = [GetCustomAccentColor() colorWithAlphaComponent:alpha];
+    UIColor *rep = [UIColor colorWithCGColor:accent.CGColor]; // отдельный объект, чтобы не метить общий акцент
+    if (!rep) return accent;
+    if (orig) objc_setAssociatedObject(rep, kCCOrigColorKey, orig, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return rep;
+}
+
 static BOOL IsTikTokBrandPinkRGBA(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
     if (a < 0.35) return NO;
     BOOL isRedDominant = (r >= 0.76 && r <= 1.0);
@@ -132,13 +152,32 @@ static BOOL IsTikTokBrandCGColor(CGColorRef cg) {
     return IsTikTokBrandPinkRGBA(r, g, b, a);
 }
 
+static BOOL CCIsDynamicColor(UIColor *color) {
+    static Class providerCls, catalogCls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        providerCls = NSClassFromString(@"UIDynamicProviderColor");
+        catalogCls  = NSClassFromString(@"UIDynamicCatalogColor");
+    });
+    return (providerCls && [color isKindOfClass:providerCls]) || (catalogCls && [color isKindOfClass:catalogCls]);
+}
+
 static BOOL IsTikTokBrandPink(UIColor *color) {
     if (!color) return NO;
     CGFloat r = 0, g = 0, b = 0, a = 0;
-    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
-        return IsTikTokBrandPinkRGBA(r, g, b, a);
+    BOOL ok = [color getRed:&r green:&g blue:&b alpha:&a];
+    if (ok ? IsTikTokBrandPinkRGBA(r, g, b, a) : IsTikTokBrandCGColor(color.CGColor)) return YES;
+    // динамический цвет: getRed отдаёт только текущую тему, поэтому смотрим обе
+    if (CCIsDynamicColor(color)) {
+        if (@available(iOS 13.0, *)) {
+            UIUserInterfaceStyle styles[] = {UIUserInterfaceStyleLight, UIUserInterfaceStyleDark};
+            for (int i = 0; i < 2; i++) {
+                UIColor *resolved = [color resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:styles[i]]];
+                if ([resolved getRed:&r green:&g blue:&b alpha:&a] && IsTikTokBrandPinkRGBA(r, g, b, a)) return YES;
+            }
+        }
     }
-    return IsTikTokBrandCGColor(color.CGColor);
+    return NO;
 }
 
 static BOOL IsStreakCountView(UIView *view) {
@@ -155,6 +194,172 @@ static BOOL IsStreakCountView(UIView *view) {
         curr = curr.superview;
     }
     return NO;
+}
+
+// Заглушка-аватарка: квадрат/круг, внутри одна-две буквы никнейма.
+// Цифры (бейдж непрочитанных) и «+» (кнопка подписки) сюда не попадают.
+static BOOL IsInitialAvatarView(UIView *v) {
+    if (!v) return NO;
+    CGFloat w = v.bounds.size.width, h = v.bounds.size.height;
+    if (w < 22.0 || h < 22.0 || w > 160.0 || fabs(w - h) > 2.0) return NO;
+
+    UILabel *label = nil;
+    if ([v isKindOfClass:[UILabel class]]) {
+        label = (UILabel *)v;
+    } else {
+        for (UIView *s in v.subviews) {
+            if ([s isKindOfClass:[UILabel class]]) { label = (UILabel *)s; break; }
+            for (UIView *ss in s.subviews) {
+                if ([ss isKindOfClass:[UILabel class]]) { label = (UILabel *)ss; break; }
+            }
+            if (label) break;
+        }
+    }
+    if (!label) return NO;
+
+    NSString *t = label.text.length ? label.text : label.attributedText.string;
+    t = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (t.length == 0) return NO;
+    NSRange first = [t rangeOfComposedCharacterSequenceAtIndex:0];
+    if (NSMaxRange(first) != t.length) {
+        NSRange second = [t rangeOfComposedCharacterSequenceAtIndex:NSMaxRange(first)];
+        if (NSMaxRange(second) != t.length) return NO; // длиннее двух символов — это не инициалы
+    }
+    return [[NSCharacterSet letterCharacterSet] characterIsMember:[t characterAtIndex:0]];
+}
+
+static BOOL CCColorsClose(UIColor *x, UIColor *y) {
+    CGFloat r1 = 0, g1 = 0, b1 = 0, a1 = 0, r2 = 0, g2 = 0, b2 = 0, a2 = 0;
+    if (![x getRed:&r1 green:&g1 blue:&b1 alpha:&a1] || ![y getRed:&r2 green:&g2 blue:&b2 alpha:&a2]) return NO;
+    return fabs(r1 - r2) < 0.02 && fabs(g1 - g2) < 0.02 && fabs(b1 - b2) < 0.02;
+}
+
+// Перекраска фона вью с запоминанием оригинала (напрямую, мимо подмены в сеттере)
+static void CCRecolorBackground(UIView *v) {
+    UIColor *bg = v.backgroundColor;
+    if (!bg) return;
+    objc_setAssociatedObject(v, kCCOrigBgKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [v cc_setBackgroundColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(bg.CGColor)]];
+}
+
+// Если вью оказалась заглушкой-аватаркой и была перекрашена в акцент, возвращаем ей родной цвет
+static void CCFixAvatarPlaceholder(UIView *v) {
+    UIColor *bg = v.backgroundColor;
+    if (!bg) return;
+    UIColor *orig = objc_getAssociatedObject(v, kCCOrigBgKey);
+    if (!orig && !CCColorsClose(bg, GetCustomAccentColor())) return; // перекраски не было
+    if (!IsInitialAvatarView(v)) return;
+
+    if (orig) {
+        objc_setAssociatedObject(v, kCCOrigBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [v cc_setBackgroundColor:orig];
+        return;
+    }
+    // оригинал неизвестен: ставим спокойный цвет, зависящий от буквы, чтобы аватарки не были одинаковыми
+    UILabel *label = [v isKindOfClass:[UILabel class]] ? (UILabel *)v : nil;
+    for (UIView *s in v.subviews) { if (!label && [s isKindOfClass:[UILabel class]]) label = (UILabel *)s; }
+    NSString *t = label.text ?: @"?";
+    NSArray *palette = @[@"#5B8DEF", @"#34A56F", @"#E59A3A", @"#8E6BD8", @"#2FA8B8", @"#C4617A"];
+    NSUInteger idx = t.length ? ([t characterAtIndex:0] % palette.count) : 0;
+    [v cc_setBackgroundColor:ColorFromHex(palette[idx])];
+}
+
+#pragma mark - OLED-тема
+
+static const void *kCCOLEDOrigKey  = &kCCOLEDOrigKey;  // исходный фон вью до затемнения
+static const void *kCCOLEDLayerKey = &kCCOLEDLayerKey; // то же для фона, заданного прямо на слое
+
+// Тёмно-серый нейтральный непрозрачный цвет (примерно до #333333): фон тёмной темы TikTok.
+// Динамические цвета считаем в теме самой вью, чтобы светлая тема не пострадала.
+static BOOL CCIsDarkNeutralBackground(UIColor *color, UITraitCollection *traits) {
+    if (!color) return NO;
+    UIColor *res = color;
+    if (CCIsDynamicColor(color) && traits) {
+        if (@available(iOS 13.0, *)) res = [color resolvedColorWithTraitCollection:traits];
+    }
+    CGFloat r = 0, g = 0, b = 0, a = 0, w = 0;
+    if (![res getRed:&r green:&g blue:&b alpha:&a]) {
+        if (![res getWhite:&w alpha:&a]) return NO;
+        r = g = b = w;
+    }
+    if (a < 0.9) return NO; // полупрозрачные затемнения не трогаем
+    CGFloat mx = MAX(r, MAX(g, b)), mn = MIN(r, MIN(g, b));
+    if (mx > 0.20 || mx < 0.004) return NO; // светлые не трогаем, чёрный уже чёрный
+    return (mx - mn) <= 0.08;               // только нейтральные серые (допускаем лёгкий синеватый оттенок)
+}
+
+// Только большие панели: экраны, комментарии, ячейки. Поля ввода, кнопки, карточки со скруглением остаются серыми.
+static BOOL CCOLEDGateOK(UIView *v) {
+    if ([v isKindOfClass:[UIControl class]]) return NO;
+    CGSize s = v.bounds.size;
+    CGFloat sw = [UIScreen mainScreen].bounds.size.width;
+    if (s.width < sw * 0.55 || s.height < 44.0) return NO;
+    CALayer *l = v.layer;
+    CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    if (l.cornerRadius >= 4.0 && l.maskedCorners == all) return NO; // скруглённая карточка/поле; шторка с верхними углами проходит
+    return YES;
+}
+
+static UIColor *CCOLEDReplacement(UIColor *orig) {
+    if (CCIsDynamicColor(orig)) {
+        if (@available(iOS 13.0, *)) {
+            return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+                UIColor *res = [orig resolvedColorWithTraitCollection:tc];
+                return CCIsDarkNeutralBackground(res, tc) ? [UIColor blackColor] : res;
+            }];
+        }
+    }
+    return [UIColor blackColor];
+}
+
+static UIColor *CCOLEDReplacementIfNeeded(UIView *v, UIColor *bg) {
+    if (!gOLEDEnabled || !bg || !CCOLEDGateOK(v)) return nil;
+    if (!CCIsDarkNeutralBackground(bg, v.traitCollection)) return nil;
+    return CCOLEDReplacement(bg);
+}
+
+static void CCApplyOLEDToView(UIView *v) {
+    if (!gOLEDEnabled || !CCOLEDGateOK(v)) return;
+    UIColor *bg = v.backgroundColor;
+    if (bg) {
+        if (CCIsDarkNeutralBackground(bg, v.traitCollection) && !IsInsideCustomSheet(v)) {
+            objc_setAssociatedObject(v, kCCOLEDOrigKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [v cc_setBackgroundColor:CCOLEDReplacement(bg)];
+        }
+    } else if (v.layer.backgroundColor) {
+        UIColor *lc = [UIColor colorWithCGColor:v.layer.backgroundColor];
+        if (CCIsDarkNeutralBackground(lc, v.traitCollection) && !IsInsideCustomSheet(v)) {
+            objc_setAssociatedObject(v, kCCOLEDLayerKey, lc, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            v.layer.backgroundColor = [UIColor blackColor].CGColor;
+        }
+    }
+}
+
+static void CCRestoreOLEDView(UIView *v) {
+    UIColor *o = objc_getAssociatedObject(v, kCCOLEDOrigKey);
+    if (o) {
+        objc_setAssociatedObject(v, kCCOLEDOrigKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [v cc_setBackgroundColor:o];
+    }
+    UIColor *lo = objc_getAssociatedObject(v, kCCOLEDLayerKey);
+    if (lo) {
+        objc_setAssociatedObject(v, kCCOLEDLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        v.layer.backgroundColor = lo.CGColor;
+    }
+}
+
+static void CCRefreshOLEDHierarchy(UIView *v) {
+    if (!v || IsInsideCustomSheet(v)) return;
+    if (gOLEDEnabled) CCApplyOLEDToView(v); else CCRestoreOLEDView(v);
+    NSArray *subs = [v.subviews copy];
+    for (UIView *s in subs) CCRefreshOLEDHierarchy(s);
+}
+
+static void CCRefreshOLEDAllWindows(void) {
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) CCRefreshOLEDHierarchy(w);
+    }
 }
 
 // Включает маленькие сердечки лайка автора в комментариях
@@ -215,6 +420,7 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
 
     NSUInteger brandPinkPixels = 0;
     NSUInteger otherColoredPixels = 0;
+    NSUInteger opaqueNonPinkPixels = 0; // у заглушки-аватарки это белая буква, у сердечка таких пикселей нет
     NSUInteger visiblePixels = 0;
     size_t totalPixels = width * height;
 
@@ -230,6 +436,7 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
             if (IsTikTokBrandPinkRGBA(r, g, b, a)) {
                 brandPinkPixels++;
             } else {
+                if (a > 0.9) opaqueNonPinkPixels++;
                 CGFloat maxC = MAX(r, MAX(g, b));
                 CGFloat minC = MIN(r, MIN(g, b));
                 if ((maxC - minC) > 0.22) {
@@ -242,7 +449,8 @@ static UIImage *RecolorLikeHeartOnly(UIImage *image) {
 
     if (visiblePixels > 0 &&
         ((double)brandPinkPixels / (double)visiblePixels) >= 0.40 &&
-        otherColoredPixels <= (visiblePixels * 0.04)) {
+        otherColoredPixels <= (visiblePixels * 0.04) &&
+        opaqueNonPinkPixels <= (visiblePixels * 0.02)) {
         UIColor *targetColor = GetCustomAccentColor();
         UIGraphicsBeginImageContextWithOptions(image.size, NO, image.scale);
         CGRect rect = CGRectMake(0, 0, image.size.width, image.size.height);
@@ -650,6 +858,9 @@ static void SetupCustomPlusOnButton(UIView *btnView) {
 
 static void RefreshLayerHierarchy(CALayer *layer) {
     if (!layer || [layer.name isEqualToString:kModLayerName]) return;
+    // слой заглушки-аватарки не трогаем
+    id owner = layer.delegate;
+    if ([owner isKindOfClass:[UIView class]] && IsInitialAvatarView((UIView *)owner)) return;
     if (IsTikTokBrandCGColor(layer.backgroundColor)) {
         CGFloat a = CGColorGetAlpha(layer.backgroundColor);
         layer.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:a].CGColor;
@@ -683,9 +894,11 @@ static void RefreshViewHierarchy(UIView *view) {
         return;
     }
 
+    CCFixAvatarPlaceholder(view);
+    if (IsInitialAvatarView(view)) return; // заглушка-аватарка с буквой: ничего не перекрашиваем
+
     if (IsTikTokBrandPink(view.backgroundColor)) {
-        CGFloat a = CGColorGetAlpha(view.backgroundColor.CGColor);
-        view.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:a];
+        CCRecolorBackground(view);
     }
     if (IsTikTokBrandPink(view.tintColor)) {
         CGFloat a = CGColorGetAlpha(view.tintColor.CGColor);
@@ -871,6 +1084,25 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     self.previewHeart.image = [UIImage systemImageNamed:@"heart.fill"];
     [accPreview addSubview:self.previewHeart];
     y += 100.0;
+
+    // --- ТЕМА ---
+    UILabel *themeTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 28)];
+    themeTitle.text = @"Тема";
+    themeTitle.textColor = [UIColor whiteColor];
+    themeTitle.font = [UIFont boldSystemFontOfSize:26];
+    [self.mainScroll addSubview:themeTitle];
+    y += 38.0;
+
+    [self addSwitchRowToCard:self.mainScroll atY:y title:@"OLED тёмная тема" isOn:gOLEDEnabled action:@selector(toggleOLED:)];
+    y += 46.0;
+
+    UILabel *oledDesc = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 56)];
+    oledDesc.text = @"Серые фоны больших панелей (комментарии, списки, экраны) становятся чисто чёрными. Поля ввода и кнопки остаются как есть. Работает в тёмной теме TikTok.";
+    oledDesc.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    oledDesc.font = [UIFont systemFontOfSize:13.5];
+    oledDesc.numberOfLines = 0;
+    [self.mainScroll addSubview:oledDesc];
+    y += 66.0;
 
     // --- КНОПКА ПЛЮС, в том же стиле ---
     UILabel *plusTitle = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, cardW, 28)];
@@ -1312,6 +1544,13 @@ typedef NS_ENUM(NSInteger, ColorTargetType) {
     [self reloadControlsForCurrentDesign];
 }
 
+- (void)toggleOLED:(UISwitch *)sender {
+    gOLEDEnabled = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:kOLEDEnabledKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    CCRefreshOLEDAllWindows();
+}
+
 - (void)toggleGradThirdOff:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:PlusKey(kPlusGradThirdOffKey)];
     [[NSUserDefaults standardUserDefaults] synchronize];
@@ -1524,17 +1763,19 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UIColor (CustomAccent)
 + (UIColor *)cc_colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
+    UIColor *orig = [self cc_colorWithRed:red green:green blue:blue alpha:alpha];
     if (!pickerIsOpen && IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
-        return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
+        return CCAccentReplacement(orig, alpha);
     }
-    return [self cc_colorWithRed:red green:green blue:blue alpha:alpha];
+    return orig;
 }
 
 + (UIColor *)cc_colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
+    UIColor *orig = [self cc_colorWithDisplayP3Red:red green:green blue:blue alpha:alpha];
     if (!pickerIsOpen && IsTikTokBrandPinkRGBA(red, green, blue, alpha)) {
-        return [GetCustomAccentColor() colorWithAlphaComponent:alpha];
+        return CCAccentReplacement(orig, alpha);
     }
-    return [self cc_colorWithDisplayP3Red:red green:green blue:blue alpha:alpha];
+    return orig;
 }
 
 + (UIColor *)cc_colorNamed:(NSString *)name {
@@ -1545,7 +1786,7 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     }
     UIColor *orig = [self cc_colorNamed:name];
     if (IsTikTokBrandPink(orig)) {
-        return GetCustomAccentColor();
+        return CCAccentReplacement(orig, 1.0);
     }
     return orig;
 }
@@ -1597,9 +1838,27 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
 
 @implementation UIView (CustomAccent)
 - (void)cc_setBackgroundColor:(UIColor *)color {
-    if (!IsInsideCustomSheet(self) && !IsStreakCountView(self) && IsTikTokBrandPink(color)) {
-        [self cc_setBackgroundColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
-        return;
+    if (!IsInsideCustomSheet(self) && !IsStreakCountView(self)) {
+        UIColor *tracked = color ? objc_getAssociatedObject(color, kCCOrigColorKey) : nil;
+        if (tracked) {
+            // цвет уже заменён при создании: запоминаем настоящий
+            objc_setAssociatedObject(self, kCCOrigBgKey, tracked, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else if (IsTikTokBrandPink(color)) {
+            objc_setAssociatedObject(self, kCCOrigBgKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [self cc_setBackgroundColor:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(color.CGColor)]];
+            return;
+        } else if (objc_getAssociatedObject(self, kCCOrigBgKey)) {
+            objc_setAssociatedObject(self, kCCOrigBgKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    if (gOLEDEnabled) {
+        UIColor *oled = CCOLEDReplacementIfNeeded(self, color);
+        if (oled && !IsInsideCustomSheet(self)) {
+            objc_setAssociatedObject(self, kCCOLEDOrigKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            color = oled;
+        } else if (objc_getAssociatedObject(self, kCCOLEDOrigKey)) {
+            objc_setAssociatedObject(self, kCCOLEDOrigKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
     [self cc_setBackgroundColor:color];
 }
@@ -1616,7 +1875,10 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
     [self cc_layoutSubviews];
     if (IsTikTokPlusButton(self)) {
         SetupCustomPlusOnButton(self);
+    } else if (!IsInsideCustomSheet(self)) {
+        CCFixAvatarPlaceholder(self); // размеры и буква уже известны — возвращаем заглушке родной цвет
     }
+    if (gOLEDEnabled) CCApplyOLEDToView(self); // размеры уже известны — решаем, большая ли это панель
 }
 
 - (void)cc_didMoveToWindow {
@@ -1626,8 +1888,11 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
             SetupCustomPlusOnButton(self);
             return;
         }
+        if (gOLEDEnabled) CCApplyOLEDToView(self);
+        CCFixAvatarPlaceholder(self);
+        if (IsInitialAvatarView(self)) return;
         if (IsTikTokBrandPink(self.backgroundColor)) {
-            self.backgroundColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.backgroundColor.CGColor)];
+            CCRecolorBackground(self);
         }
         if (IsTikTokBrandPink(self.tintColor)) {
             self.tintColor = [GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(self.tintColor.CGColor)];
@@ -1652,6 +1917,29 @@ static void SwizzleClassMethod(Class cls, SEL origSel, SEL swizSel) {
         return;
     }
     [self cc_setTextColor:color];
+}
+
+// Текст с атрибутами (ссылки, подсветка в поиске) красится мимо textColor
+- (void)cc_setAttributedText:(NSAttributedString *)text {
+    if (text.length > 0 && !IsInsideCustomSheet(self) && !IsStreakCountView(self)) {
+        NSRange full = NSMakeRange(0, text.length);
+        __block BOOL hasBrand = NO;
+        [text enumerateAttribute:NSForegroundColorAttributeName inRange:full options:0 usingBlock:^(id value, NSRange range, BOOL *stop) {
+            if ([value isKindOfClass:[UIColor class]] && IsTikTokBrandPink((UIColor *)value)) { hasBrand = YES; *stop = YES; }
+        }];
+        if (hasBrand) {
+            NSMutableAttributedString *fixed = [text mutableCopy];
+            [text enumerateAttribute:NSForegroundColorAttributeName inRange:full options:0 usingBlock:^(id value, NSRange range, BOOL *stop) {
+                if ([value isKindOfClass:[UIColor class]] && IsTikTokBrandPink((UIColor *)value)) {
+                    [fixed addAttribute:NSForegroundColorAttributeName
+                                  value:[GetCustomAccentColor() colorWithAlphaComponent:CGColorGetAlpha(((UIColor *)value).CGColor)]
+                                  range:range];
+                }
+            }];
+            text = fixed;
+        }
+    }
+    [self cc_setAttributedText:text];
 }
 @end
 
@@ -1717,6 +2005,7 @@ static void InitCustomAccentTweak(void) {
     for (NSString *key in design2) defaults[[key stringByAppendingString:@"_2"]] = design2[key];
     for (NSString *key in design3) defaults[[key stringByAppendingString:@"_3"]] = design3[key];
     [[NSUserDefaults standardUserDefaults] registerDefaults:defaults];
+    gOLEDEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:kOLEDEnabledKey];
 
     SwizzleClassMethod([UIColor class], @selector(colorWithRed:green:blue:alpha:), @selector(cc_colorWithRed:green:blue:alpha:));
     SwizzleClassMethod([UIColor class], @selector(colorWithDisplayP3Red:green:blue:alpha:), @selector(cc_colorWithDisplayP3Red:green:blue:alpha:));
@@ -1731,6 +2020,7 @@ static void InitCustomAccentTweak(void) {
     SwizzleInstanceMethod([UIView class], @selector(layoutSubviews), @selector(cc_layoutSubviews));
     SwizzleInstanceMethod([UIView class], @selector(didMoveToWindow), @selector(cc_didMoveToWindow));
     SwizzleInstanceMethod([UILabel class], @selector(setTextColor:), @selector(cc_setTextColor:));
+    SwizzleInstanceMethod([UILabel class], @selector(setAttributedText:), @selector(cc_setAttributedText:));
     SwizzleInstanceMethod([UIButton class], @selector(setTitleColor:forState:), @selector(cc_setTitleColor:forState:));
     SwizzleInstanceMethod([UIButton class], @selector(setImage:forState:), @selector(cc_setImage:forState:));
     SwizzleInstanceMethod([UIProgressView class], @selector(setProgressTintColor:), @selector(cc_setProgressTintColor:));
@@ -1741,5 +2031,6 @@ static void InitCustomAccentTweak(void) {
         UIWindow *win = [[AccentColorController sharedInstance] getActiveWindow];
         [[AccentColorController sharedInstance] attachGestureToWindow:win];
         [[AccentColorController sharedInstance] refreshAllWindows];
+        if (gOLEDEnabled) CCRefreshOLEDAllWindows();
     });
 }
